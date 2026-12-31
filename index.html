@@ -255,9 +255,11 @@
         document.getElementById('tee-dist').textContent = 'Tee: ' + teeYards + 'y';
       }
 
-      renderHazardLabels(fromPt, function renderHazardLabels(fromPt, pinPt) {
-      }
-hazardMarkers.forEach(m => m.remove());
+           renderHazardLabels(fromPt, pinPt);
+    }
+
+    function renderHazardLabels(fromPt, pinPt) {
+      hazardMarkers.forEach(m => m.remove());
 hazardMarkers = [];
 const lineOfPlay = turf.lineString([fromPt.geometry.coordinates, pinPt.geometry.coordinates]);
 const allHazards = [
