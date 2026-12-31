@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Jackson Park Golf GPS</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@turf/turf@7.1.0/turf.min.js"></script>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #111; color: #fff; overflow: hidden; }
+    #map { position: absolute; inset: 0; }
+    #hud {
+      position: absolute; top: env(safe-area-inset-top, 12px); left: 12px; right: 12px;
+      background: rgba(15, 23, 20, 0.9); backdrop-filter: blur(10px);
+      border-radius: 14px; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5); z-index: 10; gap: 8px;
+    }
+    .yard-box { text-align: center; min-width: 72px; }
+    .yard-label { font-size: 10px; text-transform: uppercase; color: #9ca3af; letter-spacing: 0.5px; font-weight: 600; }
+    .yard-val { font-size: 26px; font-weight: 800; color: #4ade80; line-height: 1.1; }
+    .yard-sub { font-size: 13px; font-weight: 700; color: #e5e7eb; }
+    .controls { display: flex; gap: 6px; align-items: center; }
+    button {
+      background: #2563eb; color: white; border: none; border-radius: 8px;
+      padding: 8px 10px; font-weight: 700; font-size: 13px; cursor: pointer;
+    }
+    button:active { opacity: 0.8; }
+    button.secondary { background: #374151; }
+    button.sim-active { background: #16a34a; }
+    #status-banner {
+      position: absolute; bottom: env(safe-area-inset-bottom, 16px); left: 50%; transform: translateX(-50%);
+      background: rgba(15, 23, 20, 0.85); color: #d1d5db; font-size: 12px; font-weight: 600;
+      padding: 6px 14px; border-radius: 999px; z-index: 10; white-space: nowrap;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.4); max-width: 90vw; overflow: hidden; text-overflow: ellipsis;
+    }
+    .hazard-pill {
+      background: rgba(250, 204, 21, 0.95); color: #000; font-weight: 800;
+      font-size: 11px; padding: 2px 6px; border-radius: 999px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.7); white-space: nowrap; pointer-events: none;
+    }
+    .hazard-pill.water { background: rgba(56, 189, 248, 0.95); }
+    .player-dot {
+      width: 16px; height: 16px; background: #3b82f6; border: 3px solid #fff;
+      border-radius: 50%; box-shadow: 0 0 12px rgba(59,130,246,1);
+    }
+    .pin-dot {
+      width: 12px; height: 12px; background: #ef4444; border: 2px solid #fff;
+      border-radius: 50%; box-shadow: 0 0 6px rgba(0,0,0,0.8);
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div id="hud">
+    <div class="controls">
+      <button class="secondary" onclick="changeHole(-1)">&#9664;</button>
+      <div style="min-width: 68px;">
+        <div class="yard-label">Hole <span id="hole-num">1</span> <span id="hole-par"></span></div>
+        <div class="yard-sub" id="tee-dist">Tee: --</div>
+      </div>
+      <button class="secondary" onclick="changeHole(1)">&#9654;</button>
+    </div>
+
+    <div class="yard-box">
+      <div class="yard-label">To Pin</div>
+      <div class="yard-val" id="pin-dist">--</div>
+    </div>
+
+    <div class="controls">
+      <button onclick="setTeeAnchor()">Set Tee</button>
+      <button id="sim-btn" class="sim-active" onclick="toggleSimMode()">Sim: ON</button>
+    </div>
+  </div>
+
+  <div id="status-banner">Initializing map...</div>
+
+  <script>
+    function setStatus(msg) {
+      document.getElementById('status-banner').textContent = msg;
+    }
+
+    window.onerror = function(msg) {
+      setStatus('Error: ' + msg);
+    };
+
+    if (typeof maplibregl === 'undefined' || typeof turf === 'undefined') {
+      setStatus('Error: Map libraries failed to load (check CDN links)');
+      throw new Error('Missing maplibregl or turf');
+    }
+
+    const JACKSON_CENTER = [-122.3170, 47.7285];
+    let currentHole = 1;
+    let simMode = true;
+    let playerPos = JACKSON_CENTER;
+    let teeAnchor = null;
+
+    let courseData = {
+      holes: {},
+      greens: [],
+      bunkers: [],
+      water: []
+    };
+    let hazardMarkers = [];
+
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: {
+        version: 8,
+        sources: {
+          satellite: {
+            type: 'raster',
+            tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+            tileSize: 256,
+            attribution: 'Esri'
+          }
+        },
+        layers: [{ id: 'satellite', type: 'raster', source: 'satellite' }]
+      },
+      center: JACKSON_CENTER,
+      zoom: 16
+    });
+
+    const playerMarker = new maplibregl.Marker({
+      element: Object.assign(document.createElement('div'), { className: 'player-dot' })
+    }).setLngLat(playerPos).addTo(map);
+
+    const pinMarker = new maplibregl.Marker({
+      element: Object.assign(document.createElement('div'), { className: 'pin-dot' })
+    }).setLngLat(JACKSON_CENTER).addTo(map);
+
+    async function loadCourseData() {
+      try {
+        const cacheKey = 'jackson_park_osm_v2';
+        const cached = localStorage.getItem(cacheKey);
+        let osm;
+
+        if (cached) {
+          osm = JSON.parse(cached);
+          setStatus('Loaded Jackson Park from cache - Tap anywhere to move');
+        } else {
+          setStatus('Fetching Jackson Park from OpenStreetMap...');
+          const query = '[out:json][timeout:25];(way["golf"](around:1200,47.7285,-122.3170););out geom;';
+          const res = await fetch('https://overpass-api.de/api/interpreter', {
+            method: 'POST',
+            body: 'data=' + encodeURIComponent(query)
+          });
+          if (!res.ok) throw new Error('Overpass HTTP ' + res.status);
+          osm = await res.json();
+          localStorage.setItem(cacheKey, JSON.stringify(osm));
+          setStatus('Cached Jackson Park - Tap anywhere to move');
+        }
+
+        parseOSM(osm);
+        drawCourseOutlines();
+        selectHole(1);
+      } catch (err) {
+        setStatus('Load error: ' + err.message);
+      }
+    }
+
+    function parseOSM(osm) {
+      const holeLines = [];
+
+      osm.elements.forEach(el => {
+        if (!el.geometry || el.geometry.length < 2) return;
+        const coords = el.geometry.map(p => [p.lon, p.lat]);
+        const tags = el.tags || {};
+
+        if (tags.golf === 'green' && coords.length >= 4) {
+          if (coords[0][0] !== coords[coords.length - 1][0]) coords.push(coords[0]);
+          courseData.greens.push(turf.polygon([coords]));
+        } else if (tags.golf === 'hole' && tags.ref) {
+          holeLines.push({
+            ref: parseInt(tags.ref, 10),
+            par: tags.par || '',
+            coords: coords,
+            startPoint: coords[0],
+            endPoint: turf.point(coords[coords.length - 1])
+          });
+        } else if (tags.golf === 'bunker' && coords.length >= 4) {
+          if (coords[0][0] !== coords[coords.length - 1][0]) coords.push(coords[0]);
+          courseData.bunkers.push(turf.polygon([coords]));
+        } else if ((tags.golf === 'water_hazard' || tags.golf === 'lateral_water_hazard') && coords.length >= 4) {
+          if (coords[0][0] !== coords[coords.length - 1][0]) coords.push(coords[0]);
+          courseData.water.push(turf.polygon([coords]));
+        }
+      });
+
+      holeLines.forEach(h => {
+        const matchedGreen = courseData.greens.find(g => turf.booleanPointInPolygon(h.endPoint, g));
+        const pinCoord = matchedGreen
+          ? turf.centroid(matchedGreen).geometry.coordinates
+          : h.coords[h.coords.length - 1];
+
+        const existing = courseData.holes[h.ref];
+        const dist = turf.distance(turf.point(h.startPoint), turf.point(pinCoord), { units: 'yards' });
+        if (!existing || dist > existing.lengthYards) {
+          courseData.holes[h.ref] = {
+            tee: h.startPoint,
+            pin: pinCoord,
+            par: h.par,
+            lengthYards: dist
+          };
+        }
+      });
+    }
+
+    function drawCourseOutlines() {
+      const addPolyLayer = (id, features, fillColor, lineColor) => {
+        if (!features.length) return;
+        map.addSource(id, { type: 'geojson', data: turf.featureCollection(features) });
+        map.addLayer({
+          id: id + '-fill', type: 'fill', source: id,
+          paint: { 'fill-color': fillColor, 'fill-opacity': 0.22 }
+        });
+        map.addLayer({
+          id: id + '-line', type: 'line', source: id,
+          paint: { 'line-color': lineColor, 'line-width': 1.5 }
+        });
+      };
+
+      addPolyLayer('greens', courseData.greens, '#22c55e', '#4ade80');
+      addPolyLayer('bunkers', courseData.bunkers, '#facc15', '#fef08a');
+      addPolyLayer('water', courseData.water, '#0ea5e9', '#7dd3fc');
+    }
+
+    function selectHole(num) {
+      currentHole = num;
+      teeAnchor = null;
+      document.getElementById('hole-num').textContent = currentHole;
+      document.getElementById('tee-dist').textContent = 'Tee: --';
+
+      const hole = courseData.holes[currentHole];
+      if (!hole) return;
+
+      document.getElementById('hole-par').textContent = hole.par ? '(P' + hole.par + ')' : '';
+      pinMarker.setLngLat(hole.pin);
+
+      if (simMode) {
+        playerPos = [...hole.tee];
+        playerMarker.setLngLat(playerPos);
+      }
+
+      const bounds = new maplibregl.LngLatBounds()
+        .extend(playerPos)
+        .extend(hole.pin);
+      map.fitBounds(bounds, { padding: { top: 110, bottom: 80, left: 60, right: 60 }, maxZoom: 17.5 });
+
+      updateHUD();
+    }
+
+    function changeHole(delta) {
+      const next = Math.max(1, Math.min(18, currentHole + delta));
+      selectHole(next);
+    }
+
+    function updateHUD() {
+      const hole = courseData.holes[currentHole];
+      if (!hole) return;
+
+      const fromPt = turf.point(playerPos);
+      const pinPt = turf.point(hole.pin);
+
+      const distYards = Math.round(turf.distance(fromPt, pinPt, { units: 'yards' }));
+      document.getElementById('pin-dist').textContent = distYards + 'y';
+
+      if (teeAnchor) {
+        const teeYards = Math.round(turf.distance(turf.point(teeAnchor), pinPt, { units: 'yards' }));
+        document.getElementById('tee-dist').textContent = 'Tee: ' + teeYards + 'y';
+      }
+
+      renderHazardLabels(fromPt, pinPt);
+    }
+
+    function renderHazardLabels(fromPt, pinPt) {
+      hazardMarkers.forEach(m => m.remove());
+      hazardMarkers = [];
+
+      const lineOfPlay = turf.lineString([fromPt.geometry.coordinates, pinPt.geometry.coordinates]);
+      const allHazards = [
+        ...courseData.bunkers.map(poly => ({ poly, type: 'bunker' })),
+        ...courseData.water.map(poly => ({ poly, type: 'water' }))
+      ];
+
+      allHazards.forEach(({ poly, type }) => {
+        const midPt = turf.centroid(poly);
+        const offLineYards = turf.pointToLineDistance(midPt, lineOfPlay, { units: 'yards' });
+        const distToHazard = turf.distance(fromPt, midPt, { units: 'yards' });
+        const totalHoleDist = turf.distance(fromPt, pinPt, { units: 'yards' });
+
+        if (offLineYards > 50 || distToHazard > totalHoleDist + 30) return;
+
+        const verts = poly.geometry.coordinates[0];
+        let minD = Infinity;
+        let maxD = -Infinity;
+        let frontCoord = verts[0];
+        let backCoord = verts[0];
+
+        verts.forEach(v => {
+          const d = turf.distance(fromPt, turf.point(v), { units: 'yards' });
+          if (d < minD) { minD = d; frontCoord = v; }
+          if (d > maxD) { maxD = d; backCoord = v; }
+        });
+
+        const midYards = Math.round(distToHazard);
+        const frontYards = Math.round(minD);
+        const backYards = Math.round(maxD);
+
+        const points = (backYards - frontYards < 12)
+          ? [{ coord: midPt.geometry.coordinates, label: String(midYards) }]
+          : [
+              { coord: frontCoord, label: 'F ' + frontYards },
+              { coord: midPt.geometry.coordinates, label: 'M ' + midYards },
+              { coord: backCoord, label: 'B ' + backYards }
+            ];
+
+        points.forEach(p => {
+          const el = document.createElement('div');
+          el.className = 'hazard-pill' + (type === 'water' ? ' water' : '');
+          el.textContent = p.label;
+          hazardMarkers.push(new maplibregl.Marker({ element: el }).setLngLat(p.coord).addTo(map));
+        });
+      });
+    }
+
+    function setTeeAnchor() {
+      teeAnchor = [...playerPos];
+      updateHUD();
+      setStatus('Tee box anchored for this hole');
+    }
+
+    function toggleSimMode() {
+      simMode = !simMode;
+      const btn = document.getElementById('sim-btn');
+      btn.textContent = simMode ? 'Sim: ON' : 'Sim: OFF';
+      btn.className = simMode ? 'sim-active' : 'secondary';
+      setStatus(simMode ? 'Sim Mode ON - Tap map to move player' : 'Live GPS Mode ON');
+    }
+
+    map.on('click', (e) => {
+      if (!simMode) return;
+      playerPos = [e.lngLat.lng, e.lngLat.lat];
+      playerMarker.setLngLat(playerPos);
+      updateHUD();
+    });
+
+    map.on('load', async () => {
+      await loadCourseData();
+      if ('geolocation' in navigator) {
+        navigator.geolocation.watchPosition(pos => {
+          if (simMode) return;
+          playerPos = [pos.coords.longitude, pos.coords.latitude];
+          playerMarker.setLngLat(playerPos);
+          updateHUD();
+        }, err => console.warn('GPS unavailable:', err), { enableHighAccuracy: true, maximumAge: 1000 });
+      }
+    });
+  </script>
+</body>
+</html>
