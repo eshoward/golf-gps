@@ -451,6 +451,12 @@
       }
     });
 
+    window.addEventListener('resize', () => {
+      map.resize();
+      const hole = courseData.holes[currentHole];
+      if (hole) applyCameraView(playerPos, hole.pin)
+    })
+
     map.on('load', async () => {
       await loadCourseData();
       if ('geolocation' in navigator) {
