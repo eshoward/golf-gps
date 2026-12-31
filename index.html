@@ -73,6 +73,7 @@
 
     <div class="controls">
       <button id="view-btn" class="view-active" onclick="toggleViewMode()">View: Focused</button>
+      <button id="persp-btn" class="secondary" onclick="togglePerspective()">3D Tilt</button>
       <button onclick="setTeeAnchor()">Set Tee</button>
       <button id="sim-btn" class="sim-active" onclick="toggleSimMode()">Sim: ON</button>
     </div>
@@ -98,6 +99,7 @@
     let currentHole = 1;
     let simMode = true;
     let viewMode = 'focused'; // 'focused' | 'course'
+    let focusedPitch = 45; // 45 = Bird's-eye behind tee, 0 = Top-down (still tee-to-pin aligned)
     let playerPos = JACKSON_CENTER;
     let teeAnchor = null;
 
@@ -263,31 +265,41 @@
     }
 
     function applyCameraView(originCoord, targetCoord) {
+      const hudHeight = document.getElementById('hud').offsetHeight || 70;
+      const pad = { top: hudHeight + 35, bottom: 65, left: 45, right: 45 };
+
       if (viewMode === 'focused') {
         const bearing = turf.bearing(turf.point(originCoord), turf.point(targetCoord));
-        const midpoint = turf.midpoint(turf.point(originCoord), turf.point(targetCoord)).geometry.coordinates;
-        const distYards = turf.distance(turf.point(originCoord), turf.point(targetCoord), { units: 'yards' });
+        const bounds = new maplibregl.LngLatBounds()
+          .extend(originCoord)
+          .extend(targetCoord);
 
-        // Dynamic zoom based on remaining distance so tee-to-green fills the screen
-        const targetZoom = distYards > 420 ? 16.5 : distYards > 250 ? 17.1 : distYards > 140 ? 17.7 : 18.3;
-
-        map.easeTo({
-          center: midpoint,
+        const cam = map.cameraForBounds(bounds, {
+          padding: pad,
           bearing: bearing,
-          pitch: 45,
-          zoom: targetZoom,
-          duration: 700
+          maxZoom: 18.5
         });
+
+        if (cam) {
+          map.easeTo({
+            center: cam.center,
+            zoom: focusedPitch > 0 ? cam.zoom - 0.15 : cam.zoom,
+            bearing: bearing,
+            pitch: focusedPitch,
+            duration: 600
+          });
+        }
       } else {
         const bounds = new maplibregl.LngLatBounds()
           .extend(originCoord)
           .extend(targetCoord);
+
         map.fitBounds(bounds, {
-          padding: { top: 110, bottom: 80, left: 60, right: 60 },
+          padding: pad,
           bearing: 0,
           pitch: 0,
           maxZoom: 17.5,
-          duration: 700
+          duration: 600
         });
       }
     }
@@ -322,8 +334,10 @@
     function toggleViewMode() {
       viewMode = viewMode === 'focused' ? 'course' : 'focused';
       const btn = document.getElementById('view-btn');
+      const perspBtn = document.getElementById('persp-btn');
       btn.textContent = viewMode === 'focused' ? 'View: Focused' : 'View: Course';
       btn.className = viewMode === 'focused' ? 'view-active' : 'secondary';
+      perspBtn.style.display = viewMode === 'focused' ? 'inline-block' : 'none';
 
       updateCourseLayers();
       const hole = courseData.holes[currentHole];
@@ -332,6 +346,15 @@
       }
       setStatus(viewMode === 'focused' ? 'Focused View: Tee-to-Pin perspective' : 'Course View: Top-down overview');
     }
+
+      function togglePerspective() {
+        focusedPitch = focusedPitch === 45 ? 0 : 45;
+        const perspBtn = document.getElementById('persp-btn');
+        perspBtn.textContent = focusedPitch === 45 ? '3D Tilt' : 'Top-Down';
+        
+        const hole = courseData.holes[currentHole];
+        if (hole) applyCameraView(playerPos, hole.pin);
+      }
 
     function updateHUD() {
       const hole = courseData.holes[currentHole];
