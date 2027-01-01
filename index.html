@@ -278,11 +278,11 @@
         const cam = map.cameraForBounds(bounds, {
           padding: pad,
           bearing: bearing,
-          maxZoom: 19
+          maxZoom: 18.5
         });
 
         if (cam) {
-          const targetZoom = Math.min(19, focusedPitch > 0 ? cam.zoom - 0.15 : cam.zoom);
+          const targetZoom = Math.min(18.5, focusedPitch > 0 ? cam.zoom - 0.15 : cam.zoom);
           map.easeTo({
             center: cam.center,
             zoom: focusedPitch > 0 ? cam.zoom - 0.15 : cam.zoom,
