@@ -120,7 +120,7 @@
             type: 'raster',
             tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
             tileSize: 256,
-            maxzoom: 19,
+            maxzoom: 18,
             attribution: 'Esri'
           }
         },
@@ -278,11 +278,11 @@
         const cam = map.cameraForBounds(bounds, {
           padding: pad,
           bearing: bearing,
-          maxZoom: 18.5
+          maxZoom: 19
         });
 
         if (cam) {
-          const targetZoom = Math.min(18.5, focusedPitch > 0 ? cam.zoom - 0.15 : cam.zoom);
+          const targetZoom = Math.min(19, focusedPitch > 0 ? cam.zoom - 0.15 : cam.zoom);
           map.easeTo({
             center: cam.center,
             zoom: focusedPitch > 0 ? cam.zoom - 0.15 : cam.zoom,
