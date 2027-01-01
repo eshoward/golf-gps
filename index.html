@@ -21,6 +21,26 @@
       user-select: none; -webkit-user-select: none; touch-action: manipulation;
       transition: all 0.25s ease;
     }
+
+    #hud.sidebar {
+      top: 50%; transform: translateY(-50%);
+      left: max(10px, env(safe-area-inset-left)); right: auto;
+      width: 108px; flex-direction: column; align-items: stretch;
+      padding: 12px 8px; gap: 12px;
+    }
+    #hud.sidebar .controls {
+      flex-direction: column; width: 100%; gap: 6px;
+    }
+    #hud.sidebar .controls:first-child {
+      flex-direction: row; justify-content: space-between; flex-wrap: wrap;
+    }
+    #hud.sidebar button {
+      width: 100%; padding: 8px 6px; font-size: 11px;
+    }
+    #hud.sidebar .controls:first-child button {
+      width: auto; flex: 1;
+    }
+
     .yard-box { text-align: center; min-width: 68px; }
     .yard-label { font-size: 10px; text-transform: uppercase; color: #9ca3af; letter-spacing: 0.5px; font-weight: 600; }
     .yard-val { font-size: 26px; font-weight: 800; color: #4ade80; line-height: 1.1; }
@@ -281,8 +301,11 @@
     }
 
     function applyCameraView(originCoord, targetCoord) {
-      const hudHeight = document.getElementById('hud').offsetHeight || 70;
-      const pad = { top: hudHeight + 35, bottom: 65, left: 45, right: 45 };
+      const hud = document.getElementById('hud');
+      const isSidebar = hud.classList.contains('sidebar');
+      const pad = isSidebar
+        ? { top: 45, bottom: 65, left: (hud.offsetWidth || 110) + 28, right: 35 }
+        : { top: (hud.offsetTop + hud.offsetHeight) + 20, bottom: 65, left: 45, right: 45 };
 
       if (viewMode === 'focused') {
         const bearing = turf.bearing(turf.point(originCoord), turf.point(targetCoord));
@@ -300,7 +323,7 @@
           const targetZoom = Math.min(19, focusedPitch > 0 ? cam.zoom - 0.15 : cam.zoom);
           map.easeTo({
             center: cam.center,
-            zoom: focusedPitch > 0 ? cam.zoom - 0.15 : cam.zoom,
+            zoom: targetZoom,
             bearing: bearing,
             pitch: focusedPitch,
             duration: 600
@@ -493,6 +516,42 @@
     map.on('sourcedata', (e) => {
       if (e.sourceId === 'terrainSource' && e.isSourceLoaded) {
         updateHUD();
+      }
+    });
+
+    // Double-tap HUD to dock/undock as a left sidebar (works on iOS Safari & desktop)
+    let lastHudTap = 0;
+    document.getElementById('hud').addEventListener('touchend', (e) => {
+      if (e.target.closest('button')) return; // Ignore rapid clicks on Hole </> buttons
+      const now = Date.now();
+      if (now - lastHudTap < 320) {
+        e.preventDefault();
+        toggleHudDock();
+      }
+      lastHudTap = now;
+    });
+
+    document.getElementById('hud').addEventListener('dblclick', (e) => {
+      if (e.target.closest('button')) return;
+      toggleHudDock();
+    });
+
+    function toggleHudDock() {
+      const hud = document.getElementById('hud');
+      hud.classList.toggle('sidebar');
+      setStatus(hud.classList.contains('sidebar') ? 'HUD docked to sidebar (double-tap to restore)' : 'HUD docked to top');
+      setTimeout(() => {
+        const hole = courseData.holes[currentHole];
+        if (hole) applyCameraView(playerPos, hole.pin);
+      }, 260);
+    }
+
+    // Re-center Hole 1 once 3D terrain elevation initializes on first load
+    let initialTerrainCentered = false;
+    map.on('terrain', () => {
+      if (!initialTerrainCentered && courseData.holes[currentHole]) {
+        initialTerrainCentered = true;
+        applyCameraView(playerPos, courseData.holes[currentHole].pin);
       }
     });
 
