@@ -130,7 +130,7 @@
 
   <div id="target-readout">
     <div class="target-leg">
-      <div class="target-leg-label">Tee → Target</div>
+      <div class="target-leg-label">To Target</div>
       <div class="target-leg-val" id="to-target-plays">--</div>
     </div>
     <div style="width: 1px; height: 24px; background: rgba(255,255,255,0.15);"></div>
@@ -594,14 +594,27 @@
         return;
       }
 
-      // Draw hashed line from user's current position -> target, and calculates distance of pos to tar, and tar to pin
+      const distToPin = Math.round(turf.distance(turf.point(playerPos), turf.point(hole.pin), { units: 'yards' }));
+
+      // Hide target reticle, dashed line, and readout once within 200 yards of the pin
+      if (distToPin <= 200) {
+        if (targetMarker) targetMarker.getElement().style.display = 'none';
+        if (map.getSource('aim-line')) {
+          map.getSource('aim-line').setData(turf.featureCollection([]));
+        }
+        readout.style.display = 'none';
+        return;
+      }
+
+      // Otherwise (> 200y out), ensure target marker & dashed line from playerPos are visible
+      if (targetMarker) targetMarker.getElement().style.display = 'flex';
       if (map.getSource('aim-line')) {
         const line = turf.lineString([playerPos, targetPos]);
         map.getSource('aim-line').setData(turf.featureCollection([line]));
       }
 
-      // Leg 1: From anchored Tee -> Target
-      const leg1 = calcPlaysLike(teeAnchor, targetPos);
+      // Leg 1: From live player position -> Target
+      const leg1 = calcPlaysLike(playerPos, targetPos);
       document.getElementById('to-target-plays').textContent = leg1.playsText;
 
       // Leg 2: From Target -> Pin
