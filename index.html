@@ -144,7 +144,13 @@
 
   <script>
     function setStatus(msg) {
-      document.getElementById('status-banner').textContent = msg;
+      const banner = document.getElementById('status-banner');
+      if (!msg) {
+        banner.style.display = 'none';
+      } else {
+        banner.textContent = msg;
+        banner.style.display = 'block';
+      }
     }
 
     window.onerror = function(msg) {
@@ -395,6 +401,7 @@
       currentHole = num;
       teeAnchor = null;
       clearTarget();
+      setStatus('Click Set Tee to set tee location')
       document.getElementById('hole-num').textContent = currentHole;
       document.getElementById('tee-dist').textContent = 'Tee: --';
 
@@ -603,6 +610,7 @@
           map.getSource('aim-line').setData(turf.featureCollection([]));
         }
         readout.style.display = 'none';
+        setStatus('');
         return;
       }
 
@@ -611,6 +619,14 @@
       if (map.getSource('aim-line')) {
         const line = turf.lineString([playerPos, targetPos]);
         map.getSource('aim-line').setData(turf.featureCollection([line]));
+      }
+
+      // Show "Tee box anchored..." if still on the tee, otherwise "Drag target anywhere on hole."
+      const distFromTee = turf.distance(turf.point(playerPos), turf.point(teeAnchor), { units: 'yards' });
+      if (distFromTee <= 10) {
+        setStatus('Tee box anchored - Drag target anywhere on the hole.');
+      } else {
+        setStatus('Drag target anywhere on hole.');
       }
 
       // Leg 1: From live player position -> Target
