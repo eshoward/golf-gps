@@ -67,8 +67,12 @@
     </div>
 
     <div class="yard-box">
-      <div class="yard-label">To Pin</div>
-      <div class="yard-val" id="pin-dist">--</div>
+      <div class="yard-label">Plays Like</div>
+      <div class="yard-val">
+        <span id="plays-like">--</span>
+        <span id="elev-diff" style="font-size: 13px; font-weight: 700; color: #93c5fd; vertical-align: middle;"></span>
+      </div>
+      <div class="yard-sub" id="pin-dist" style="font-size: 11px; color: #9ca3af;">To Pin: --</div>
     </div>
 
     <div class="controls">
@@ -122,9 +126,17 @@
             tileSize: 512,
             maxzoom: 18,
             attribution: 'Esri'
+          },
+          terrainSource: {
+            type: 'raster-dem',
+            tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+            encoding: 'terrarium',
+            tileSize: 512,
+            maxzoom: 18
           }
         },
-        layers: [{ id: 'satellite', type: 'raster', source: 'satellite' }]
+        layers: [{ id: 'satellite', type: 'raster', source: 'satellite' }],
+        terrain: {source: 'terrainSource', exaggeration: 1.2}
       },
       center: JACKSON_CENTER,
       zoom: 16
@@ -366,7 +378,23 @@
       const pinPt = turf.point(hole.pin);
 
       const distYards = Math.round(turf.distance(fromPt, pinPt, { units: 'yards' }));
-      document.getElementById('pin-dist').textContent = distYards + 'y';
+      document.getElementById('pin-dist').textContent = `To Pin: ${distYards}y`;
+
+      const playerElev = map.queryTerrainElevation(playerPos);
+      const pinElev = map.queryTerrainElevation(hole.pin);
+      const playsEl = document.getElementById('plays-like');
+      const elevEl = document.getElementById('elev-diff');
+
+      if (playerElev !== null && pinElev !== null) {
+        const diffFeet = Math.round((pinElev - playerElev) * 3.28084);
+        const playsLikeYards = Math.round(distYards + (diffFeet / 3)); // 1 yard per 3 feet of elevation change
+        const sign = diffFeet > 0 ? '+' : '';
+        playsEl.textContent = `${playsLikeYards}y`;
+        elevEl.textContent = `(${sign}${diffFeet}ft)`;
+      } else {
+        playsEl.textContent = `${distYards}y`;
+        elevEl.textContent = '';
+      }
 
       if (teeAnchor) {
         const teeYards = Math.round(turf.distance(turf.point(teeAnchor), pinPt, { units: 'yards' }));
@@ -458,6 +486,12 @@
       const hole = courseData.holes[currentHole];
       if (hole) applyCameraView(playerPos, hole.pin)
     })
+
+    map.on('sourcedata', (e) => {
+      if (e.sourceId === 'terrainSource' && e.isSourceLoaded) {
+        updateHUD();
+      }
+    });
 
     map.on('load', async () => {
       await loadCourseData();
