@@ -74,6 +74,28 @@
       width: 12px; height: 12px; background: #ef4444; border: 2px solid #fff;
       border-radius: 50%; box-shadow: 0 0 6px rgba(0,0,0,0.8);
     }
+
+    .target-reticle {
+      width: 28px; height: 28px; border-radius: 50%;
+      border: 2.5px solid #facc15; background: rgba(15, 23, 20, 0.45);
+      box-shadow: 0 0 10px rgba(0,0,0,0.85);
+      display: flex; align-items: center; justify-content: center;
+      color: #facc15; font-size: 16px; font-weight: 900; line-height: 1;
+      cursor: grab; touch-action: none;
+    }
+    .target-reticle:active { cursor: grabbing; transform: scale(1.1); }
+    #target-readout {
+      position: absolute; bottom: max(54px, calc(env(safe-area-inset-bottom) + 46px)); left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 20, 0.92); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(250, 204, 21, 0.4); border-radius: 12px;
+      padding: 8px 14px; display: none; gap: 14px; align-items: center;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.6); z-index: 10; white-space: nowrap;
+    }
+    .target-leg { text-align: center; }
+    .target-leg-label { font-size: 9px; text-transform: uppercase; color: #9ca3af; font-weight: 700; letter-spacing: 0.4px; }
+    .target-leg-val { font-size: 15px; font-weight: 800; color: #facc15; }
+    .target-leg-sub { font-size: 10px; color: #d1d5db; font-weight: 600; }
   </style>
 </head>
 <body>
@@ -100,9 +122,21 @@
 
     <div class="controls">
       <button id="view-btn" class="view-active" onclick="toggleViewMode()">View: Focused</button>
-      <button id="persp-btn" class="secondary" onclick="togglePerspective()">3D Tilt</button>
+      <button id="persp-btn" class="secondary" onclick="togglePerspective()">Top-Down</button>
       <button onclick="setTeeAnchor()">Set Tee</button>
       <button id="sim-btn" class="sim-active" onclick="toggleSimMode()">Sim: ON</button>
+    </div>
+  </div>
+
+  <div id="target-readout">
+    <div class="target-leg">
+      <div class="target-leg-label">Tee → Target</div>
+      <div class="target-leg-val" id="to-target-plays">--</div>
+    </div>
+    <div style="width: 1px; height: 24px; background: rgba(255,255,255,0.15);"></div>
+    <div class="target-leg">
+      <div class="target-leg-label">Target → Pin</div>
+      <div class="target-leg-val" style="color: #4ade80;" id="from-target-plays">--</div>
     </div>
   </div>
 
@@ -126,9 +160,11 @@
     let currentHole = 1;
     let simMode = true;
     let viewMode = 'focused'; // 'focused' | 'course'
-    let focusedPitch = 45; // 45 = Bird's-eye behind tee, 0 = Top-down (still tee-to-pin aligned)
+    let focusedPitch = 0; // 45 = Bird's-eye behind tee, 0 = Top-down (still tee-to-pin aligned)
     let playerPos = JACKSON_CENTER;
     let teeAnchor = null;
+    let targetPos = null;
+    let targetMarker = null;
 
     let courseData = {
       holes: {},
@@ -268,6 +304,17 @@
       addPolyLayer('greens', '#22c55e', '#4ade80');
       addPolyLayer('bunkers', '#facc15', '#fef08a');
       addPolyLayer('water', '#0ea5e9', '#7dd3fc');
+      map.addSource('aim-line', { type: 'geojson', data: turf.featureCollection([]) });
+      map.addLayer({
+        id: 'aim-line-dashed',
+        type: 'line',
+        source: 'aim-line',
+        paint: {
+          'line-color': '#facc15',
+          'line-width': 2.5,
+          'line-dasharray': [2, 2]
+        }
+      });
     }
 
     function updateCourseLayers() {
@@ -347,6 +394,7 @@
     function selectHole(num) {
       currentHole = num;
       teeAnchor = null;
+      clearTarget();
       document.getElementById('hole-num').textContent = currentHole;
       document.getElementById('tee-dist').textContent = 'Tee: --';
 
@@ -428,6 +476,7 @@
       }
 
       renderHazardLabels(fromPt, pinPt);
+      updateTargetLineAndHUD();
     }
 
     function renderHazardLabels(fromPt, pinPt) {
@@ -483,9 +532,85 @@
 
     function setTeeAnchor() {
       teeAnchor = [...playerPos];
+      const hole = courseData.holes[currentHole];
+
+      if (hole) {
+        // Place initial target ~60% of the way toward the pin along the fairway line (capped at ~220y)
+        const totalYards = turf.distance(turf.point(teeAnchor), turf.point(hole.pin), { units: 'yards' });
+        const bearing = turf.bearing(turf.point(teeAnchor), turf.point(hole.pin));
+        const initialDist = Math.min(totalYards * 0.65, 220);
+        targetPos = turf.destination(turf.point(teeAnchor), initialDist, bearing, { units: 'yards' }).geometry.coordinates;
+
+        if (!targetMarker) {
+          const el = document.createElement('div');
+          el.className = 'target-reticle';
+          el.textContent = '✕';
+          targetMarker = new maplibregl.Marker({ element: el, draggable: true })
+            .setLngLat(targetPos)
+            .addTo(map);
+
+          targetMarker.on('drag', () => {
+            const lngLat = targetMarker.getLngLat();
+            targetPos = [lngLat.lng, lngLat.lat];
+            updateTargetLineAndHUD();
+          });
+        } else {
+          targetMarker.setLngLat(targetPos).addTo(map);
+        }
+      }
       updateHUD();
-      setStatus('Tee box anchored for this hole');
+      setStatus('Tee box anchored — Drag ⊗ target anywhere on the hole');
     }
+
+       function clearTarget() {
+      targetPos = null;
+      if (targetMarker) targetMarker.remove();
+      if (map.getSource('aim-line')) {
+        map.getSource('aim-line').setData(turf.featureCollection([]));
+      }
+      document.getElementById('target-readout').style.display = 'none';
+    }
+
+    function calcPlaysLike(fromCoord, toCoord) {
+      const rawYards = Math.round(turf.distance(turf.point(fromCoord), turf.point(toCoord), { units: 'yards' }));
+      const elev1 = map.queryTerrainElevation(fromCoord);
+      const elev2 = map.queryTerrainElevation(toCoord);
+
+      if (elev1 !== null && elev2 !== null) {
+        const diffFeet = Math.round((elev2 - elev1) * 3.28084);
+        const playsYards = Math.round(rawYards + (diffFeet / 3));
+        const sign = diffFeet > 0 ? '+' : '';
+        return { rawYards, playsText: `${playsYards}y (${sign}${diffFeet}ft)` };
+      }
+      return { rawYards, playsText: `${rawYards}y` };
+    }
+
+    function updateTargetLineAndHUD() {
+      const hole = courseData.holes[currentHole];
+      const readout = document.getElementById('target-readout');
+
+      if (!hole || !teeAnchor || !targetPos) {
+        readout.style.display = 'none';
+        return;
+      }
+
+      // Draw hashed line from user's current position -> target, and calculates distance of pos to tar, and tar to pin
+      if (map.getSource('aim-line')) {
+        const line = turf.lineString([playerPos, targetPos]);
+        map.getSource('aim-line').setData(turf.featureCollection([line]));
+      }
+
+      // Leg 1: From anchored Tee -> Target
+      const leg1 = calcPlaysLike(teeAnchor, targetPos);
+      document.getElementById('to-target-plays').textContent = leg1.playsText;
+
+      // Leg 2: From Target -> Pin
+      const leg2 = calcPlaysLike(targetPos, hole.pin);
+      document.getElementById('from-target-plays').textContent = leg2.playsText;
+
+      readout.style.display = 'flex';
+    }
+  
 
     function toggleSimMode() {
       simMode = !simMode;
