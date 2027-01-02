@@ -90,10 +90,15 @@
       width: 100%; height: 100%;
       transition: transform 0.12s linear;
     }
-    .pin-dot {
-      width: 12px; height: 12px; background: #ef4444; border: 2px solid #fff;
-      border-radius: 50%; box-shadow: 0 0 6px rgba(0,0,0,0.8);
+    .pin-flag {
+      width: 28px; height: 32px;
+      display: flex; align-items: center; justify-content: center;
+      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.85));
+      cursor: grab;
     }
+
+    .pin-flag:active { cursor: grabbing; }
+    .pin-flag.locked { cursor: default; }
 
     .target-reticle {
       width: 28px; height: 28px; border-radius: 50%;
@@ -280,9 +285,47 @@
       }
     }
 
+    const pinFlagEl = document.createElement('div');
+    pinFlagEl.className = 'pin-flag';
+    pinFlagEl.innerHTML = `
+      <svg viewBox="0 0 28 32" width="28" height="32" fill="none">
+        <ellipse cx="14" cy="29.5" rx="3.5" ry="1.5" fill="#111827" stroke="#ffffff" stroke-width="1"/>
+        <line x1="14" y1="3" x2="14" y2="29" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
+        <path d="M14 4L25 8.5L14 13V4Z" fill="#ef4444" stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round"/>
+      </svg>
+    `;
+
     const pinMarker = new maplibregl.Marker({
-      element: Object.assign(document.createElement('div'), { className: 'pin-dot' })
+      element: pinFlagEl,
+      anchor: 'bottom'
     }).setLngLat(JACKSON_CENTER).addTo(map);
+
+    pinMarker.on('drag', () => {
+      const hole = courseData.holes[currentHole];
+      if (!hole) return;
+
+      const lngLat = pinMarker.getLngLat();
+      let newPin = [lngLat.lng, lngLat.lat];
+
+      // Keep the pin inside the green polygon if one exists for this hole
+      if (hole.greenPoly && !turf.booleanPointInPolygon(turf.point(newPin), hole.greenPoly)) {
+        const greenBoundary = turf.polygonToLine(hole.greenPoly);
+        const snapped = turf.nearestPointOnLine(greenBoundary, turf.point(newPin));
+        newPin = snapped.geometry.coordinates;
+        pinMarker.setLngLat(newPin);
+      }
+
+      hole.pin = newPin;
+      updateHUD();
+    });
+
+    pinMarker.on('dragend', () => {
+      const hole = courseData.holes[currentHole];
+      if (hole && viewMode === 'focused') {
+        applyCameraView(playerPos, hole.pin);
+      }
+      setStatus('Pin position updated');
+    });
 
     async function loadCourseData() {
       try {
@@ -531,6 +574,10 @@
       const pinPt = turf.point(hole.pin);
 
       const distYards = Math.round(turf.distance(fromPt, pinPt, { units: 'yards' }));
+      const canDragPin = distYards <= 225;
+      pinMarker.setDraggable(canDragPin);
+      pinFlagEl.classList.toggle('locked', !canDragPin);
+
       document.getElementById('pin-dist').textContent = `To Pin: ${distYards}y`;
 
       const playerElev = map.queryTerrainElevation(playerPos);
