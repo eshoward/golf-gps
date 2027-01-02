@@ -214,6 +214,7 @@
       water: []
     };
     let hazardMarkers = [];
+    let hazardPairs = [];
 
     const map = new maplibregl.Map({
       container: 'map',
@@ -631,11 +632,52 @@
       updateTargetLineAndHUD();
     }
 
-    function renderHazardLabels(fromPt, pinPt) {
+      function playsYards(fromCoord, toCoord) {
+      const rawYards = turf.distance(turf.point(fromCoord), turf.point(toCoord), { units: 'yards' });
+      const elev1 = map.queryTerrainElevation(fromCoord);
+      const elev2 = map.queryTerrainElevation(toCoord);
+      if (elev1 === null || elev2 === null) return Math.round(rawYards);
+
+      const diffFeet = (elev2 - elev1) / 1.2 * 3.28084;   // 1.2 removes the terrain exaggeration
+      return Math.round(rawYards + diffFeet / 3);
+    }
+
+      function renderHazardLabels(fromPt, pinPt) {
       hazardMarkers.forEach(m => m.remove());
       hazardMarkers = [];
+      hazardPairs = [];
 
-      const lineOfPlay = turf.lineString([fromPt.geometry.coordinates, pinPt.geometry.coordinates]);
+      const hole = courseData.holes[currentHole];
+      const from = fromPt.geometry.coordinates;
+      const pinYards = turf.distance(fromPt, pinPt, { units: 'yards' });
+      const aimAtTarget = teeAnchor && targetPos && Math.round(pinYards) > 200;
+      const aimPt = aimAtTarget ? turf.point(targetPos) : pinPt;
+      const aimBearing = turf.bearing(fromPt, aimPt);
+      const halfway = turf.midpoint(fromPt, pinPt);
+
+      // True if a spot is in front of user (less than 90° from your aim)
+      const isAhead = coord => {
+        const diff = turf.bearing(fromPt, turf.point(coord)) - aimBearing;
+        return Math.abs(((diff + 540) % 360) - 180) < 90;
+      };
+      const yardsTo = coord => turf.distance(fromPt, turf.point(coord), { units: 'yards' });
+
+      // Where a line from user through a point enters and leaves a hazard, nearest first
+      const crossings = (throughPt, poly) => {
+        const end = turf.destination(fromPt, pinYards + 200, turf.bearing(fromPt, throughPt), { units: 'yards' });
+        const ray = turf.lineString([from, end.geometry.coordinates]);
+        return turf.lineIntersect(ray, poly).features
+          .map(f => f.geometry.coordinates)
+          .filter(isAhead)
+          .map(coord => ({ coord, d: yardsTo(coord) }))
+          .sort((a, b) => a.d - b.d);
+      };
+
+      const lineOfPlay = turf.lineString([from, pinPt.geometry.coordinates]);
+      const holeEnd = turf.point(hole.lineCoords[hole.lineCoords.length - 1]);
+      const remaining = turf.lineSlice(fromPt, holeEnd, turf.lineString(hole.lineCoords)).geometry.coordinates;
+      const fairwayPath = turf.lineString([from, ...remaining, pinPt.geometry.coordinates]);
+
       const allHazards = [
         ...courseData.bunkers.map(poly => ({ poly, type: 'bunker' })),
         ...courseData.water.map(poly => ({ poly, type: 'water' }))
@@ -643,44 +685,86 @@
 
       allHazards.forEach(({ poly, type }) => {
         const midPt = turf.centroid(poly);
-        const offLineYards = turf.pointToLineDistance(midPt, lineOfPlay, { units: 'yards' });
-        const distToHazard = turf.distance(fromPt, midPt, { units: 'yards' });
-        const totalHoleDist = turf.distance(fromPt, pinPt, { units: 'yards' });
+        const offLineYards = Math.min(
+          turf.pointToLineDistance(midPt, lineOfPlay, { units: 'yards' }),
+          turf.pointToLineDistance(midPt, fairwayPath, { units: 'yards' })
+        );
+        if (turf.distance(fromPt, midPt, { units: 'yards' }) > pinYards + 30) return;
+        const aimHits = crossings(aimPt, poly);
+        if (offLineYards > 50 && aimHits.length < 2) return;
 
-        if (offLineYards > 50 || distToHazard > totalHoleDist + 30) return;
-
+        // Points along the hazard's edge, keeping only those ahead of user
         const verts = poly.geometry.coordinates[0];
-        let minD = Infinity;
-        let maxD = -Infinity;
-        let frontCoord = verts[0];
-        let backCoord = verts[0];
+        const edge = [];
+        for (let i = 0; i < verts.length - 1; i++) {
+          const a = verts[i], b = verts[i + 1];
+          for (let s = 0; s < 10; s++) {
+            edge.push([a[0] + (b[0] - a[0]) * s / 10, a[1] + (b[1] - a[1]) * s / 10]);
+          }
+        }
+        const ahead = edge.filter(isAhead).map(coord => ({ coord, d: yardsTo(coord) }));
+        if (!ahead.length) return;   // hazard is behind you
 
-        verts.forEach(v => {
-          const d = turf.distance(fromPt, turf.point(v), { units: 'yards' });
-          if (d < minD) { minD = d; frontCoord = v; }
-          if (d > maxD) { maxD = d; backCoord = v; }
-        });
+        let hits = aimHits.length >= 2 ? aimHits : crossings(midPt, poly);
+        if (hits.length < 2) hits = [...ahead].sort((a, b) => a.d - b.d);
+        const front = hits[0];
+        const back = hits[hits.length - 1];
 
-        const midYards = Math.round(distToHazard);
-        const frontYards = Math.round(minD);
-        const backYards = Math.round(maxD);
-
-        const points = (backYards - frontYards < 12)
-          ? [{ coord: midPt.geometry.coordinates, label: String(midYards) }]
-          : [
-              { coord: frontCoord, label: 'F ' + frontYards },
-              { coord: midPt.geometry.coordinates, label: 'M ' + midYards },
-              { coord: backCoord, label: 'B ' + backYards }
-            ];
-
-        points.forEach(p => {
+        const makePill = (coord, label) => {
           const el = document.createElement('div');
           el.className = 'hazard-pill' + (type === 'water' ? ' water' : '');
-          el.textContent = p.label;
-          hazardMarkers.push(new maplibregl.Marker({ element: el }).setLngLat(p.coord).addTo(map));
+          el.textContent = label;
+          const marker = new maplibregl.Marker({ element: el }).setLngLat(coord).addTo(map);
+          hazardMarkers.push(marker);
+          return marker;
+        };
+
+        // Backup spots for when F is off screen, closest to halfway first
+        const toHalfway = p => turf.distance(halfway, turf.point(p.coord));
+        const backups = [...ahead].sort((a, b) => toHalfway(a) - toHalfway(b));
+
+        hazardPairs.push({
+          front: makePill(front.coord, 'F ' + playsYards(from, front.coord)),
+          back: makePill(back.coord, 'B ' + playsYards(from, back.coord)),
+          spare: makePill(backups[0].coord, ''),
+          backups
         });
       });
+
+      updateHazardOverlap();
     }
+
+    function updateHazardOverlap() {
+      const { clientWidth: w, clientHeight: h } = map.getContainer();
+      const onScreen = coord => {
+        const p = map.project(coord);
+        return p.x > 24 && p.x < w - 24 && p.y > 30 && p.y < h - 40;
+      };
+      const show = (marker, visible) => { marker.getElement().style.display = visible ? '' : 'none'; };
+
+      hazardPairs.forEach(({ front, back, spare, backups }) => {
+        const showFront = onScreen(front.getLngLat());
+        const spot = showFront ? null : backups.find(p => onScreen(p.coord));
+        if (spot) {
+          spare.setLngLat(spot.coord);
+          spare.getElement().textContent = playsYards(playerPos, spot.coord);
+        }
+
+        const anchor = showFront ? front : (spot ? spare : null);
+        let stacked = false;
+        if (anchor) {
+          const a = map.project(anchor.getLngLat());
+          const b = map.project(back.getLngLat());
+          stacked = Math.abs(a.x - b.x) < 46 && Math.abs(a.y - b.y) < 22;
+        }
+
+        show(front, showFront);
+        show(spare, Boolean(spot));
+        show(back, onScreen(back.getLngLat()) && !stacked);
+      });
+    }
+
+    map.on('move', updateHazardOverlap);   // runs on zoom, pan and rotate
 
     function setTeeAnchor() {
       teeAnchor = [...playerPos];
@@ -704,6 +788,8 @@
           targetMarker.on('drag', () => {
             const lngLat = targetMarker.getLngLat();
             targetPos = [lngLat.lng, lngLat.lat];
+            const hole = courseData.holes[currentHole];
+            if (hole) renderHazardLabels(turf.point(playerPos), turf.point(hole.pin));
             updateTargetLineAndHUD();
           });
         } else {
@@ -729,7 +815,7 @@
       const elev2 = map.queryTerrainElevation(toCoord);
 
       if (elev1 !== null && elev2 !== null) {
-        const diffFeet = Math.round((elev2 - elev1) * 3.28084);
+        const diffFeet = Math.round((elev2 - elev1) / 1.2 * 3.28084);
         const playsYards = Math.round(rawYards + (diffFeet / 3));
         const sign = diffFeet > 0 ? '+' : '';
         return { rawYards, playsText: `${playsYards}y (${sign}${diffFeet}ft)` };
