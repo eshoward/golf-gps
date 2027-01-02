@@ -35,15 +35,15 @@
       flex: 1;
     }
 
-    #hud.sidebar {
-      top: 50%; transform: translateY(-50%);
-      left: max(10px, env(safe-area-inset-left)); right: auto;
-      width: 126px; flex-direction: column; align-items: stretch;
-      gap: 10px;
-    }
-    #hud.sidebar .hud-left,
-    #hud.sidebar .yard-box {
-      width: 100%; box-sizing: border-box;
+    .yard-box.sidebar {
+      position: fixed;
+      top: calc(max(20px, calc(env(safe-area-inset-top) + 12px)) + 104px);
+      left: 12px;
+      right: auto;
+      width: fit-content;
+      min-width: 112px;
+      box-sizing: border-box;
+      z-index: 10;
     }
 
     .yard-box {
@@ -424,9 +424,10 @@
 
     function applyCameraView(originCoord, targetCoord) {
       const hud = document.getElementById('hud');
-      const isSidebar = hud.classList.contains('sidebar');
+      const hudLeft = document.querySelector('.hud-left');
+      const isSidebar = document.querySelector('.yard-box').classList.contains('sidebar');
       const pad = isSidebar
-        ? { top: 45, bottom: 65, left: (hud.offsetWidth || 110) + 28, right: 35 }
+        ? { top: (hudLeft.offsetTop + hudLeft.offsetHeight) + 20, bottom: 65, left: (hudLeft.offsetWidth || 145) + 24, right: 35 }
         : { top: (hud.offsetTop + hud.offsetHeight) + 20, bottom: 65, left: 45, right: 45 };
 
       if (viewMode === 'focused') {
@@ -744,31 +745,41 @@
       }
     });
 
-    // Double-tap HUD to dock/undock as a left sidebar (works on iOS Safari & desktop)
-    let lastHudTap = 0;
-    document.getElementById('hud').addEventListener('touchend', (e) => {
-      if (e.target.closest('button')) return; // Ignore rapid clicks on Hole </> buttons
+    // Double-tap Plays Like card to dock/undock as a left sidebar (works on iOS Safari & desktop)
+    let lastYardTap = 0;
+    const yardBox = document.querySelector('.yard-box');
+
+    yardBox.addEventListener('touchend', (e) => {
       const now = Date.now();
-      if (now - lastHudTap < 320) {
+      if (now - lastYardTap < 320) {
         e.preventDefault();
-        toggleHudDock();
+        togglePlaysLikeDock();
       }
-      lastHudTap = now;
+      lastYardTap = now;
     });
 
-    document.getElementById('hud').addEventListener('dblclick', (e) => {
-      if (e.target.closest('button')) return;
-      toggleHudDock();
+    yardBox.addEventListener('dblclick', () => {
+      togglePlaysLikeDock();
     });
 
-    function toggleHudDock() {
-      const hud = document.getElementById('hud');
-      hud.classList.toggle('sidebar');
-      setStatus(hud.classList.contains('sidebar') ? 'HUD docked to sidebar (double-tap to restore)' : 'HUD docked to top');
+    function togglePlaysLikeDock() {
+      const isSidebar = yardBox.classList.toggle('sidebar');
+      const hudLeft = document.querySelector('.hud-left');
+
+      if (isSidebar && hudLeft) {
+        const rect = hudLeft.getBoundingClientRect();
+        yardBox.style.top = (rect.bottom + 8) + 'px';
+        yardBox.style.width = rect.width + 'px';
+      } else {
+        yardBox.style.top = '';
+        yardBox.style.width = '';
+      }
+
+      setStatus(isSidebar ? 'Plays Like docked left (double-tap to restore)' : 'Plays Like restored to top-right');
       setTimeout(() => {
         const hole = courseData.holes[currentHole];
         if (hole) applyCameraView(playerPos, hole.pin);
-      }, 260);
+      }, 150);
     }
 
     // Re-center Hole 1 once 3D terrain elevation initializes on first load
