@@ -586,7 +586,7 @@
       const elevEl = document.getElementById('elev-diff');
 
       if (playerElev !== null && pinElev !== null) {
-        const diffFeet = Math.round((pinElev - playerElev) * 3.28084);
+        const diffFeet = Math.round((pinElev - playerElev) / 1.2 * 3.28084);
         const playsLikeYards = Math.round(distYards + (diffFeet / 3)); // 1 yard per 3 feet of elevation change
         const sign = diffFeet > 0 ? '+' : '';
         playsEl.textContent = `${playsLikeYards}y`;
