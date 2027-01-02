@@ -88,7 +88,7 @@
 
     .pin-flag:active { cursor: grabbing; }
     .pin-flag.locked { cursor: default; }
-    .pin-flag::after { content: ''; position: absolute; inset: -10px; }   /* bigger touch area */
+    .pin-flag::after { content: ''; position: absolute; inset: -6px; }   /* bigger touch area */
 
     .target-reticle {
       width: 28px; height: 28px; border-radius: 50%;
@@ -625,6 +625,15 @@
         elevEl.textContent = '';
       }
 
+      // On the green: show the putt in feet
+      const onGreen = Boolean(hole.greenPoly && turf.booleanPointInPolygon(fromPt, hole.greenPoly));
+      document.querySelector('#yard-card .yard-label').textContent = onGreen ? 'Putt' : 'Plays Like';
+      elevEl.style.display = onGreen ? 'none' : '';
+      document.getElementById('pin-dist').style.display = onGreen ? 'none' : '';
+      if (onGreen) {
+        playsEl.textContent = `${Math.round(turf.distance(fromPt, pinPt, { units: 'feet' }))}ft`;
+      }
+
       renderHazardLabels(fromPt, pinPt);
       updateTargetLineAndHUD();
     }
@@ -935,11 +944,6 @@
       if (!simMode) return;
       if (Date.now() - lastPinDrag < 500) return;                          // just finished dragging
       if (e.originalEvent.target.closest('.maplibregl-marker')) return;    // tapped a marker
-      const hole_ = courseData.holes[currentHole];
-      if (hole_) {
-        const pinOnScreen = map.project(hole_.pin);
-        if (Math.hypot(e.point.x - pinOnScreen.x, e.point.y - pinOnScreen.y) < 30) return;   // near the pin
-      }
       playerPos = [e.lngLat.lng, e.lngLat.lat];
       playerMarker.setLngLat(playerPos);
       updateHUD();
