@@ -108,10 +108,11 @@
   <div id="map"></div>
 
   <div id="hud">
-    <div class="controls">
+    <div class="controls" style="align-items: stretch;">
       <button class="secondary" onclick="changeHole(-1)">◀</button>
-       <div style="min-width: 78px; text-align: center;">
-        <div class="yard-label" style="font-size: 16px; font-weight: 900; color: #ffffff; letter-spacing: 0.3px; white-space: nowrap;">Hole <span id="hole-num">1</span> <span id="hole-par"></span></div>
+      <div style="min-width: 58px; display: flex; flex-direction: column; justify-content: space-between; align-items: center; text-align: center; color: #ffffff; font-weight: 900;">
+        <div style="font-size: 15px; line-height: 1; text-transform: uppercase;">Hole <span id="hole-num">1</span></div>
+        <div id="hole-par" style="font-size: 13px; line-height: 1; color: #ffffff;"></div>
       </div>
       <button class="secondary" onclick="changeHole(1)">▶</button>
     </div>
@@ -126,8 +127,10 @@
     </div>
 
     <div class="controls">
+      <!-- Optional view toggles (uncomment along with toggleViewMode / togglePerspective in <script> to enable):
       <button id="view-btn" class="view-active" onclick="toggleViewMode()">View: Focused</button>
       <button id="persp-btn" class="secondary" onclick="togglePerspective()">Top-Down</button>
+      -->
       <button onclick="setTeeAnchor()">Set Tee</button>
       <button id="sim-btn" class="sim-active" onclick="toggleSimMode()">Sim: ON</button>
     </div>
@@ -171,7 +174,7 @@
     let currentHole = 1;
     let simMode = true;
     let viewMode = 'focused'; // 'focused' | 'course'
-    let focusedPitch = 0; // 45 = Bird's-eye behind tee, 0 = Top-down (still tee-to-pin aligned)
+    let focusedPitch = 0; // 45 = Bird's-eye behind user, 0 = Top-down (still tee-to-pin aligned)
     let playerPos = JACKSON_CENTER;
     let teeAnchor = null;
     let targetPos = null;
@@ -457,7 +460,7 @@
       const hole = courseData.holes[currentHole];
       if (!hole) return;
 
-      document.getElementById('hole-par').textContent = hole.par ? '(P' + hole.par + ')' : '';
+      document.getElementById('hole-par').textContent = hole.par ? 'Par ' + hole.par + '' : '';
       pinMarker.setLngLat(hole.pin);
 
       if (simMode) {
@@ -475,7 +478,8 @@
       const next = Math.max(1, Math.min(18, currentHole + delta));
       selectHole(next);
     }
-
+    
+    /* Optional view & perspective toggles (uncomment along with #view-btn and #persp-btn in #hud):
     function toggleViewMode() {
       viewMode = viewMode === 'focused' ? 'course' : 'focused';
       const btn = document.getElementById('view-btn');
@@ -500,6 +504,7 @@
         const hole = courseData.holes[currentHole];
         if (hole) applyCameraView(playerPos, hole.pin);
       }
+        */
 
     function updateHUD() {
       const hole = courseData.holes[currentHole];
