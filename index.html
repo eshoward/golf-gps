@@ -30,17 +30,22 @@
     .hole-info { min-width: 84px; text-align: center; font-weight: 800; }
     .hole-title { font-size: 18px; text-transform: uppercase; }
     #hole-par { font-size: 14px; color: #d1d5db; }
-    #yard-card {
-      top: calc(max(20px, calc(env(safe-area-inset-top) + 8px)) + 68px); left: 12px;
-      min-width: 112px; box-sizing: border-box; padding: 10px; text-align: center;
+        #left-stack {
+      position: absolute; left: 12px; width: 112px;
+      top: calc(max(20px, calc(env(safe-area-inset-top) + 8px)) + 68px);
+      display: flex; flex-direction: column; gap: 8px;
     }
+    #yard-card { position: static; box-sizing: border-box; padding: 10px; text-align: center; }
     .yard-label { font-size: 12px; text-transform: uppercase; color: #9ca3af; font-weight: 600; }
-    .yard-val { font-size: 40px; font-weight: 800; color: #4ade80; line-height: 1.1; }
+    .yard-val { font-size: 34px; font-weight: 800; color: #4ade80; line-height: 1.1; }
     #pin-dist { font-size: 14px; font-weight: 700; color: #e5e7eb; }
     #elev-diff { font-size: 14px; font-weight: 700; color: #93c5fd; }
-    #tee-btn, #sim-btn { bottom: calc(env(safe-area-inset-bottom) + 44px); min-height: 48px; }
-    #tee-btn { right: 12px; min-width: 132px; font-size: 16px; }
-    #sim-btn { left: 12px; font-size: 13px; }
+        #tee-btn, #sim-btn {
+      bottom: calc(env(safe-area-inset-bottom) + 44px);
+      width: 88px; height: 48px; font-size: 13px;   /* same size for both */
+    }
+    #tee-btn { right: 12px; }
+    #sim-btn { left: 12px; }
     button {
       background: #2563eb; color: white; border: none; border-radius: 8px;
       padding: 8px 10px; font-weight: 700; font-size: 12px; cursor: pointer;
@@ -91,18 +96,14 @@
       cursor: grab; touch-action: none;
     }
     .target-reticle:active { cursor: grabbing; transform: scale(1.1); }
-    #target-readout {
-      position: absolute; bottom: max(calc(env(safe-area-inset-bottom) + 104px)); left: 50%;
-      transform: translateX(-50%);
+        #target-readout {
+      display: none; flex-direction: column; gap: 8px; box-sizing: border-box; padding: 10px; text-align: center;
       background: rgba(15, 23, 20, 0.92); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-      border: 1px solid rgba(250, 204, 21, 0.4); border-radius: 12px;
-      padding: 8px 14px; display: none; gap: 14px; align-items: center;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.6); z-index: 10; white-space: nowrap;
+      border: 1px solid rgba(250, 204, 21, 0.4); border-radius: 14px;
     }
-    .target-leg { text-align: center; }
-    .target-leg-label { font-size: 9px; text-transform: uppercase; color: #9ca3af; font-weight: 700; letter-spacing: 0.4px; }
-    .target-leg-val { font-size: 15px; font-weight: 800; color: #facc15; }
-    .target-leg-sub { font-size: 10px; color: #d1d5db; font-weight: 600; }
+    .target-leg + .target-leg { border-top: 1px solid rgba(255,255,255,0.15); padding-top: 8px; }
+    .target-leg-label { font-size: 11px; text-transform: uppercase; color: #9ca3af; font-weight: 700; }
+    .target-leg-val { font-size: 17px; font-weight: 800; color: #facc15; }
   </style>
 </head>
 <body>
@@ -118,27 +119,28 @@
       <button class="secondary" onclick="changeHole(1)">▶</button>
     </div>
 
-    <div id="yard-card">
-      <div class="yard-label">Plays Like</div>
-      <div class="yard-val" id="plays-like">--</div>
-      <div id="elev-diff"></div>
-      <div id="pin-dist">To Pin: --</div>
+        <div id="left-stack">
+      <div id="yard-card">
+        <div class="yard-label">Plays Like</div>
+        <div class="yard-val" id="plays-like">--</div>
+        <div id="elev-diff"></div>
+        <div id="pin-dist">To Pin: --</div>
+      </div>
+
+      <div id="target-readout">
+        <div class="target-leg">
+          <div class="target-leg-label">To Target</div>
+          <div class="target-leg-val" id="to-target-plays">--</div>
+        </div>
+        <div class="target-leg">
+          <div class="target-leg-label">Target → Pin</div>
+          <div class="target-leg-val" style="color: #4ade80;" id="from-target-plays">--</div>
+        </div>
+      </div>
     </div>
 
     <button id="sim-btn" class="sim-active" onclick="toggleSimMode()">Sim: ON</button>
     <button id="tee-btn" onclick="setTeeAnchor()">Set Tee</button>
-  </div>
-
-  <div id="target-readout">
-    <div class="target-leg">
-      <div class="target-leg-label">To Target</div>
-      <div class="target-leg-val" id="to-target-plays">--</div>
-    </div>
-    <div style="width: 1px; height: 24px; background: rgba(255,255,255,0.15);"></div>
-    <div class="target-leg">
-      <div class="target-leg-label">Target → Pin</div>
-      <div class="target-leg-val" style="color: #4ade80;" id="from-target-plays">--</div>
-    </div>
   </div>
 
   <div id="status-banner">Initializing map...</div>
@@ -456,53 +458,70 @@
       map.getSource('water').setData(turf.featureCollection(activeWater));
     }
 
+        let frameId = 0;   // lets a newer camera move cancel older corrections
+
     function applyCameraView(originCoord, targetCoord) {
       lastCameraPos = [...originCoord];
       userPanned = false;
-            const holeBar = document.getElementById('hole-bar');
-      const yardCard = document.getElementById('yard-card');
+
+      const holeBar = document.getElementById('hole-bar');
       const pad = {
-        top: holeBar.offsetTop + holeBar.offsetHeight + 20,
-        bottom: 110,
-        left: yardCard.offsetWidth + 24,
-        right: 35
+        top: holeBar.offsetTop + holeBar.offsetHeight + 44,  // extra room for the flag
+        bottom: 120,
+        left: 60,    // equal sides keep the hole centered
+        right: 60
       };
 
-      if (viewMode === 'focused') {
-        const bearing = turf.bearing(turf.point(originCoord), turf.point(targetCoord));
-        const bounds = new maplibregl.LngLatBounds()
-          .extend(originCoord)
-          .extend(targetCoord);
+      // Fit you, the pin and the fairway still ahead of you
+      const hole = courseData.holes[currentHole];
+      const toPin = p => turf.distance(turf.point(p), turf.point(targetCoord));
+      const ahead = ((hole && hole.lineCoords) || []).filter(p => toPin(p) < toPin(originCoord));
+      const green = hole && hole.greenPoly ? hole.greenPoly.geometry.coordinates[0] : [];
+      const points = [originCoord, targetCoord, ...ahead, ...green];
 
-        const cam = map.cameraForBounds(bounds, {
-          padding: pad,
-          bearing: bearing,
-          maxZoom: 19
-        });
+      const bearing = viewMode === 'focused'
+        ? turf.bearing(turf.point(originCoord), turf.point(targetCoord))
+        : 0;
+      const bounds = points.reduce((b, p) => b.extend(p), new maplibregl.LngLatBounds());
+      const cam = map.cameraForBounds(bounds, { padding: pad, bearing, maxZoom: 19 });
+      if (!cam) return;
 
-        if (cam) {
-          const targetZoom = Math.min(19, focusedPitch > 0 ? cam.zoom - 0.15 : cam.zoom);
-          map.easeTo({
-            center: cam.center,
-            zoom: targetZoom,
-            bearing: bearing,
-            pitch: focusedPitch,
-            duration: 600
-          });
-        }
-      } else {
-        const bounds = new maplibregl.LngLatBounds()
-          .extend(originCoord)
-          .extend(targetCoord);
+      frameHole(points, pad, bearing, cam.center, cam.zoom, 2);
+    }
 
-        map.fitBounds(bounds, {
-          padding: pad,
-          bearing: 0,
-          pitch: 0,
-          maxZoom: 17.5,
-          duration: 600
-        });
-      }
+    // Move the camera, then check where the points really landed and correct it
+    function frameHole(points, pad, bearing, center, zoom, checksLeft) {
+      const id = ++frameId;
+      const { clientWidth: w, clientHeight: h } = map.getContainer();
+      // Shift from the middle of the screen to the middle of the clear area
+      const offset = [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2];
+      const firstMove = checksLeft === 2;
+
+      map.easeTo({
+        center, zoom, bearing, pitch: focusedPitch,
+        offset: firstMove ? [0, 0] : offset,
+        duration: firstMove ? 600 : 250
+      });
+
+      map.once('idle', () => {   // map and terrain have finished loading
+        if (id !== frameId || userPanned || checksLeft === 0) return;
+
+        const screen = points.map(p => map.project(p));
+        const xs = screen.map(p => p.x), ys = screen.map(p => p.y);
+        const minX = Math.min(...xs), maxX = Math.max(...xs);
+        const minY = Math.min(...ys), maxY = Math.max(...ys);
+
+        const scale = Math.min(
+          (w - pad.left - pad.right) / Math.max(maxX - minX, 1),
+          (h - pad.top - pad.bottom) / Math.max(maxY - minY, 1)
+        );
+        const middle = [(minX + maxX) / 2, (minY + maxY) / 2];
+        const offCenter = Math.hypot(middle[0] - (w / 2 + offset[0]), middle[1] - (h / 2 + offset[1]));
+        if (offCenter < 8 && scale > 0.97 && scale < 1.08) return;   // already good
+
+        const newZoom = Math.min(19, map.getZoom() + Math.log2(scale));
+        frameHole(points, pad, bearing, map.unproject(middle), newZoom, checksLeft - 1);
+      });
     }
 
     function followPlayer() {
@@ -572,9 +591,24 @@
       }
         */
 
+    function refreshTarget(hole) {
+      if (!teeAnchor || !targetPos || !targetOrigin) return;   // Set Tee not pressed
+
+      const moved = turf.distance(turf.point(targetOrigin), turf.point(playerPos), { units: 'yards' });
+      const toPin = turf.distance(turf.point(playerPos), turf.point(hole.pin), { units: 'yards' });
+      if (moved < 25 || toPin <= 200) return;   // small moves keep your dragged target
+
+      const bearing = turf.bearing(turf.point(playerPos), turf.point(hole.pin));
+      const dist = Math.min(toPin * 0.65, 220);
+      targetPos = turf.destination(turf.point(playerPos), dist, bearing, { units: 'yards' }).geometry.coordinates;
+      targetOrigin = [...teeAnchor];
+      targetMarker.setLngLat(targetPos);
+    }    
+
     function updateHUD() {
       const hole = courseData.holes[currentHole];
       if (!hole) return;
+      refreshTarget(hole);
 
       const fromPt = turf.point(playerPos);
       const pinPt = turf.point(hole.pin);
@@ -762,6 +796,7 @@
           targetMarker.on('drag', () => {
             const lngLat = targetMarker.getLngLat();
             targetPos = [lngLat.lng, lngLat.lat];
+            targetOrigin = [...playerPos];
             const hole = courseData.holes[currentHole];
             if (hole) renderHazardLabels(turf.point(playerPos), turf.point(hole.pin));
             updateTargetLineAndHUD();
