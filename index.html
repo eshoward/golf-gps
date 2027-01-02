@@ -77,6 +77,8 @@
       width: 100%; height: 100%;
       transition: transform 0.12s linear;
     }
+    .player-arrow.on-target path { fill: #ff8a1f; }
+    .player-arrow.on-target { filter: drop-shadow(0 0 8px #ff8a1f); }
     .pin-flag {
       width: 28px; height: 32px;
       display: flex; align-items: center; justify-content: center;
@@ -103,7 +105,10 @@
     }
     .target-leg + .target-leg { border-top: 1px solid rgba(255,255,255,0.15); padding-top: 8px; }
     .target-leg-label { font-size: 11px; text-transform: uppercase; color: #9ca3af; font-weight: 700; }
-    .target-leg-val { font-size: 17px; font-weight: 800; color: #facc15; }
+    .target-leg-val { font-size: 17px; font-weight: 800; white-space: pre-line; }
+    #to-target-plays { font-size: 15px; color: #ff8a1f; }
+    #to-target-plays::first-line { font-size: 26px; }   /* yardage bigger than the ft */
+    #from-target-plays { color: #d1d5db; }
   </style>
 </head>
 <body>
@@ -134,7 +139,7 @@
         </div>
         <div class="target-leg">
           <div class="target-leg-label">Target → Pin</div>
-          <div class="target-leg-val" style="color: #4ade80;" id="from-target-plays">--</div>
+          <div class="target-leg-val" id="from-target-plays">--</div>
         </div>
       </div>
     </div>
@@ -230,13 +235,30 @@
       rotationAlignment: 'map'
     }).setLngLat(playerPos).addTo(map);
 
-    let userHeading = 0;
+        let userHeading = 0;
+    let hasCompass = false;
+    let aimLocked = false;
 
     function updateArrowHeading(deg) {
       if (deg === null || deg === undefined || isNaN(deg)) return;
       userHeading = deg;
       const svg = document.getElementById('player-arrow-svg');
       if (svg) svg.style.transform = `rotate(${userHeading}deg)`;
+      updateAimColor();
+    }
+
+    function updateAimColor() {
+      const hole = courseData.holes[currentHole];
+      const active = Boolean(hole && teeAnchor && targetPos) &&
+        Math.round(turf.distance(turf.point(playerPos), turf.point(hole.pin), { units: 'yards' })) > 200;
+
+      let off = 180;   // degrees between where you face and the target
+      if (active) {
+        const diff = userHeading - turf.bearing(turf.point(playerPos), turf.point(targetPos));
+        off = Math.abs(((diff % 360) + 540) % 360 - 180);
+      }
+      aimLocked = active && off <= (aimLocked ? 7 : 4);   // stops flickering at the edge
+      playerArrowEl.classList.toggle('on-target', aimLocked);
     }
 
     function handleDeviceOrientation(e) {
@@ -247,7 +269,10 @@
       } else if (e.absolute && e.alpha !== null) {
         heading = (360 - e.alpha) % 360; // Android / standard fallback
       }
-      if (heading !== null) updateArrowHeading(heading);
+      if (heading !== null) {
+        hasCompass = true;
+        updateArrowHeading(heading);
+      }
     }
 
     async function enableCompass() {
@@ -827,12 +852,13 @@
         const diffFeet = Math.round((elev2 - elev1) / 1.2 * 3.28084);
         const playsYards = Math.round(rawYards + (diffFeet / 3));
         const sign = diffFeet > 0 ? '+' : '';
-        return { rawYards, playsText: `${playsYards}y (${sign}${diffFeet}ft)` };
+        return { rawYards, playsText: `${playsYards}y\n(${sign}${diffFeet}ft)` };
       }
       return { rawYards, playsText: `${rawYards}y` };
     }
 
     function updateTargetLineAndHUD() {
+      updateAimColor();
       const hole = courseData.holes[currentHole];
       const readout = document.getElementById('target-readout');
 
@@ -910,7 +936,7 @@
 
       followPlayer();
 
-      if (typeof pos.coords.heading === 'number' && !isNaN(pos.coords.heading)) {
+      if (!hasCompass && typeof pos.coords.heading === 'number' && !isNaN(pos.coords.heading)) {
         updateArrowHeading(pos.coords.heading);
       }
     }
