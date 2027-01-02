@@ -12,53 +12,35 @@
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #111; color: #fff; overflow: hidden; }
     #map { position: absolute; inset: 0; }
-    #hud {
-      position: absolute;
-      top: max(20px, calc(env(safe-area-inset-top) + 12px)); left: 12px; right: 12px;
-      display: flex; justify-content: space-between; align-items: center;
-      z-index: 10; gap: 12px;
-      pointer-events: none;
+        #hud {
+      position: absolute; inset: 0; z-index: 10;
+      pointer-events: none;   /* lets you pan the map between controls */
       user-select: none; -webkit-user-select: none; touch-action: manipulation;
-      transition: all 0.25s ease;
     }
-    .hud-left {
-      display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+    #hole-bar, #yard-card, #hud button { position: absolute; pointer-events: auto; }
+    #hole-bar, #yard-card {
       background: rgba(15, 23, 20, 0.92); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-      border-radius: 14px; padding: 10px 12px;
-      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
-      pointer-events: auto;
+      border-radius: 14px; box-shadow: 0 4px 20px rgba(0,0,0,0.5);
     }
-    .hud-left .controls {
-      width: 100%; justify-content: space-between;
+    #hole-bar {
+      top: max(20px, calc(env(safe-area-inset-top) + 8px)); left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 10px; padding: 6px; white-space: nowrap;
     }
-    .hud-left .controls:last-child button {
-      flex: 1;
+    #hud #hole-bar button { position: static; width: 44px; height: 44px; font-size: 16px; }
+    .hole-info { min-width: 84px; text-align: center; font-weight: 800; }
+    .hole-title { font-size: 18px; text-transform: uppercase; }
+    #hole-par { font-size: 14px; color: #d1d5db; }
+    #yard-card {
+      top: calc(max(20px, calc(env(safe-area-inset-top) + 8px)) + 68px); left: 12px;
+      min-width: 112px; box-sizing: border-box; padding: 10px; text-align: center;
     }
-
-    .yard-box.sidebar {
-      position: fixed;
-      top: calc(max(20px, calc(env(safe-area-inset-top) + 12px)) + 104px);
-      left: 12px;
-      right: auto;
-      width: fit-content;
-      min-width: 112px;
-      box-sizing: border-box;
-      z-index: 10;
-    }
-
-    .yard-box {
-      display: flex; flex-direction: column; justify-content: center; align-items: center;
-      text-align: center; min-width: 96px; padding: 10px 14px;
-      background: rgba(15, 23, 20, 0.92); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-      border-radius: 14px;
-      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
-      pointer-events: auto;
-    }
-
-    .yard-label { font-size: 10px; text-transform: uppercase; color: #9ca3af; letter-spacing: 0.5px; font-weight: 600; }
-    .yard-val { font-size: 26px; font-weight: 800; color: #4ade80; line-height: 1.1; }
-    .yard-sub { font-size: 13px; font-weight: 700; color: #e5e7eb; }
-    .controls { display: flex; gap: 6px; align-items: center; }
+    .yard-label { font-size: 12px; text-transform: uppercase; color: #9ca3af; font-weight: 600; }
+    .yard-val { font-size: 40px; font-weight: 800; color: #4ade80; line-height: 1.1; }
+    #pin-dist { font-size: 14px; font-weight: 700; color: #e5e7eb; }
+    #elev-diff { font-size: 14px; font-weight: 700; color: #93c5fd; }
+    #tee-btn, #sim-btn { bottom: calc(env(safe-area-inset-bottom) + 44px); min-height: 48px; }
+    #tee-btn { right: 12px; min-width: 132px; font-size: 16px; }
+    #sim-btn { left: 12px; font-size: 13px; }
     button {
       background: #2563eb; color: white; border: none; border-radius: 8px;
       padding: 8px 10px; font-weight: 700; font-size: 12px; cursor: pointer;
@@ -69,7 +51,7 @@
     button.sim-active { background: #16a34a; }
     button.view-active { background: #7c3aed; }
     #status-banner {
-      position: absolute; bottom: 5px; left: 50%; transform: translateX(-50%);
+      position: absolute; bottom: calc(env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
       background: rgba(15, 23, 20, 0.88); color: #d1d5db; font-size: 12px; font-weight: 600;
       padding: 6px 14px; border-radius: 999px; z-index: 10; white-space: nowrap;
       box-shadow: 0 2px 10px rgba(0,0,0,0.4); max-width: 90vw; overflow: hidden; text-overflow: ellipsis;
@@ -110,7 +92,7 @@
     }
     .target-reticle:active { cursor: grabbing; transform: scale(1.1); }
     #target-readout {
-      position: absolute; bottom: max(66px, calc(env(safe-area-inset-bottom) + 46px)); left: 50%;
+      position: absolute; bottom: max(calc(env(safe-area-inset-bottom) + 104px)); left: 50%;
       transform: translateX(-50%);
       background: rgba(15, 23, 20, 0.92); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
       border: 1px solid rgba(250, 204, 21, 0.4); border-radius: 12px;
@@ -126,35 +108,25 @@
 <body>
   <div id="map"></div>
 
-  <div id="hud">
-    <div class="hud-left">
-      <div class="controls" style="align-items: stretch;">
-        <button class="secondary" onclick="changeHole(-1)">◀</button>
-        <div style="min-width: 58px; display: flex; flex-direction: column; justify-content: space-between; align-items: center; text-align: center; color: #ffffff; font-weight: 900;">
-          <div style="font-size: 15px; line-height: 1; text-transform: uppercase;">Hole <span id="hole-num">1</span></div>
-          <div id="hole-par" style="font-size: 13px; line-height: 1; color: #ffffff;"></div>
-        </div>
-        <button class="secondary" onclick="changeHole(1)">▶</button>
+    <div id="hud">
+    <div id="hole-bar">
+      <button class="secondary" onclick="changeHole(-1)">◀</button>
+      <div class="hole-info">
+        <div class="hole-title">Hole <span id="hole-num">1</span></div>
+        <div id="hole-par"></div>
       </div>
-
-      <div class="controls">
-        <!-- Optional view toggles (uncomment along with toggleViewMode / togglePerspective in <script> to enable):
-        <button id="view-btn" class="view-active" onclick="toggleViewMode()">View: Focused</button>
-        <button id="persp-btn" class="secondary" onclick="togglePerspective()">Top-Down</button>
-        -->
-        <button onclick="setTeeAnchor()">Set Tee</button>
-        <button id="sim-btn" class="sim-active" onclick="toggleSimMode()">Sim: ON</button>
-      </div>
+      <button class="secondary" onclick="changeHole(1)">▶</button>
     </div>
 
-    <div class="yard-box">
+    <div id="yard-card">
       <div class="yard-label">Plays Like</div>
-      <div class="yard-val">
-        <span id="plays-like">--</span>
-        <span id="elev-diff" style="font-size: 13px; font-weight: 700; color: #93c5fd; vertical-align: middle;"></span>
-      </div>
-      <div class="yard-sub" id="pin-dist" style="font-size: 11px; color: #9ca3af;">To Pin: --</div>
+      <div class="yard-val" id="plays-like">--</div>
+      <div id="pin-dist">To Pin: --</div>
+      <div id="elev-diff"></div>
     </div>
+
+    <button id="sim-btn" class="sim-active" onclick="toggleSimMode()">Sim: ON</button>
+    <button id="tee-btn" onclick="setTeeAnchor()">Set Tee</button>
   </div>
 
   <div id="target-readout">
@@ -487,12 +459,14 @@
     function applyCameraView(originCoord, targetCoord) {
       lastCameraPos = [...originCoord];
       userPanned = false;
-      const hud = document.getElementById('hud');
-      const hudLeft = document.querySelector('.hud-left');
-      const isSidebar = document.querySelector('.yard-box').classList.contains('sidebar');
-      const pad = isSidebar
-        ? { top: (hudLeft.offsetTop + hudLeft.offsetHeight) + 20, bottom: 65, left: (hudLeft.offsetWidth || 145) + 24, right: 35 }
-        : { top: (hud.offsetTop + hud.offsetHeight) + 20, bottom: 65, left: 45, right: 45 };
+            const holeBar = document.getElementById('hole-bar');
+      const yardCard = document.getElementById('yard-card');
+      const pad = {
+        top: holeBar.offsetTop + holeBar.offsetHeight + 20,
+        bottom: 110,
+        left: yardCard.offsetWidth + 24,
+        right: 35
+      };
 
       if (viewMode === 'focused') {
         const bearing = turf.bearing(turf.point(originCoord), turf.point(targetCoord));
@@ -960,42 +934,22 @@
       }
     });
 
-    // Double-tap Plays Like card to dock/undock as a left sidebar (works on iOS Safari & desktop)
-    let lastYardTap = 0;
-    const yardBox = document.querySelector('.yard-box');
+        // Keep the screen on while the app is open
+    let wakeLock = null;
 
-    yardBox.addEventListener('touchend', (e) => {
-      const now = Date.now();
-      if (now - lastYardTap < 320) {
-        e.preventDefault();
-        togglePlaysLikeDock();
+    async function keepScreenAwake() {
+      if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+      if (wakeLock && !wakeLock.released) return;
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+      } catch (err) {
+        console.warn('Wake lock unavailable:', err);
       }
-      lastYardTap = now;
-    });
-
-    yardBox.addEventListener('dblclick', () => {
-      togglePlaysLikeDock();
-    });
-
-    function togglePlaysLikeDock() {
-      const isSidebar = yardBox.classList.toggle('sidebar');
-      const hudLeft = document.querySelector('.hud-left');
-
-      if (isSidebar && hudLeft) {
-        const rect = hudLeft.getBoundingClientRect();
-        yardBox.style.top = (rect.bottom + 8) + 'px';
-        yardBox.style.width = rect.width + 'px';
-      } else {
-        yardBox.style.top = '';
-        yardBox.style.width = '';
-      }
-
-      setStatus(isSidebar ? 'Plays Like docked left (double-tap to restore)' : 'Plays Like restored to top-right');
-      setTimeout(() => {
-        const hole = courseData.holes[currentHole];
-        if (hole) applyCameraView(playerPos, hole.pin);
-      }, 150);
     }
+
+    keepScreenAwake();
+    document.addEventListener('visibilitychange', keepScreenAwake);  // after switching back to the app
+    document.addEventListener('click', keepScreenAwake);             // retry on any tap
 
     // Re-center Hole 1 once 3D terrain elevation initializes on first load
     let initialTerrainCentered = false;
