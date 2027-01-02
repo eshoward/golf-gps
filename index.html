@@ -172,12 +172,15 @@
   <div id="status-banner">Initializing map...</div>
 
   <script>
+    let gpsBanner = null; // overrides other messages while there's a GPS problem
+
     function setStatus(msg) {
       const banner = document.getElementById('status-banner');
-      if (!msg) {
+      const text = gpsBanner || msg;
+      if (!text) {
         banner.style.display = 'none';
       } else {
-        banner.textContent = msg;
+        banner.textContent = text;
         banner.style.display = 'block';
       }
     }
@@ -200,6 +203,9 @@
     let teeAnchor = null;
     let targetPos = null;
     let targetMarker = null;
+    let lastCameraPos = null;
+    let userPanned = false;
+    let simSpot = null;
 
     let courseData = {
       holes: {},
@@ -217,7 +223,7 @@
           satellite: {
             type: 'raster',
             tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
-            tileSize: 512,
+            tileSize: 256,
             maxzoom: 18,
             attribution: 'Esri'
           },
@@ -225,8 +231,8 @@
             type: 'raster-dem',
             tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
             encoding: 'terrarium',
-            tileSize: 512,
-            maxzoom: 18
+            tileSize: 256,
+            maxzoom: 15
           }
         },
         layers: [{ id: 'satellite', type: 'raster', source: 'satellite' }],
@@ -263,7 +269,7 @@
       let heading = null;
       if (typeof e.webkitCompassHeading === 'number') {
         heading = e.webkitCompassHeading; // iOS Safari true north compass
-      } else if (e.alpha !== null) {
+      } else if (e.absolute && e.alpha !== null) {
         heading = (360 - e.alpha) % 360; // Android / standard fallback
       }
       if (heading !== null) updateArrowHeading(heading);
@@ -329,12 +335,18 @@
 
     async function loadCourseData() {
       try {
-        const cacheKey = 'jackson_park_osm_v2';
-        const cached = localStorage.getItem(cacheKey);
-        let osm;
+        const cacheKey = 'jackson_park_osm_v3'; // new key discards any bad v2 cache
+        const isValid = d => d && !d.remark && Array.isArray(d.elements) && d.elements.length > 0;
+        let osm = null;
 
-        if (cached) {
-          osm = JSON.parse(cached);
+        try {
+          const cached = JSON.parse(localStorage.getItem(cacheKey));
+          if (isValid(cached)) osm = cached;
+        } catch (e) {
+          console.warn('Cache read failed:', e);
+        }
+
+        if (osm) {
           setStatus('Loaded Jackson Park from cache - Tap anywhere to move');
         } else {
           setStatus('Fetching Jackson Park from OpenStreetMap...');
@@ -345,8 +357,14 @@
           });
           if (!res.ok) throw new Error('Overpass HTTP ' + res.status);
           osm = await res.json();
-          localStorage.setItem(cacheKey, JSON.stringify(osm));
-          setStatus('Cached Jackson Park - Tap anywhere to move');
+          if (!isValid(osm)) throw new Error(osm.remark || 'No course data returned');
+
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(osm));
+          } catch (e) {
+            console.warn('Cache write failed:', e);
+          }
+          setStatus('Fetched Jackson Park - Tap anywhere to move');
         }
 
         parseOSM(osm);
@@ -466,6 +484,8 @@
     }
 
     function applyCameraView(originCoord, targetCoord) {
+      lastCameraPos = [...originCoord];
+      userPanned = false;
       const hud = document.getElementById('hud');
       const hudLeft = document.querySelector('.hud-left');
       const isSidebar = document.querySelector('.yard-box').classList.contains('sidebar');
@@ -509,6 +529,17 @@
         });
       }
     }
+
+    function followPlayer() {
+      const hole = courseData.holes[currentHole];
+      if (!hole || viewMode !== 'focused' || userPanned) return;
+      if (lastCameraPos && turf.distance(turf.point(lastCameraPos), turf.point(playerPos), { units: 'yards' }) < 10) return;
+      applyCameraView(playerPos, hole.pin);
+    }
+
+    ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart'].forEach(type => {
+      map.on(type, e => { if (e.originalEvent) userPanned = true; });
+    });
 
     function selectHole(num) {
       currentHole = num;
@@ -755,13 +786,64 @@
     }
   
 
+    let lastFix = null;
+    let gpsError = null;
+
+    function refreshGpsBanner() {
+      const hadBanner = gpsBanner;
+      gpsBanner = null;
+
+      if (!simMode) {
+        if (gpsError) {
+          gpsBanner = gpsError;
+        } else if (!lastFix) {
+          gpsBanner = 'Waiting for GPS...';
+        } else {
+          const accYards = Math.round(lastFix.coords.accuracy * 1.09361);
+          if (accYards > 20) gpsBanner = `Weak GPS: ±${accYards}y`;
+        }
+      }
+
+      if (gpsBanner) setStatus(gpsBanner);
+      else if (hadBanner) setStatus(simMode ? '' : 'Live GPS Mode ON');
+    }
+
+    function applyFix(pos) {
+      playerPos = [pos.coords.longitude, pos.coords.latitude];
+      playerMarker.setLngLat(playerPos);
+      updateHUD();
+
+      followPlayer();
+
+      if (typeof pos.coords.heading === 'number' && !isNaN(pos.coords.heading)) {
+        updateArrowHeading(pos.coords.heading);
+      }
+    }
+
     function toggleSimMode() {
       simMode = !simMode;
+       if (!simMode) simSpot = { hole: currentHole, pos: [...playerPos] };
+
       const btn = document.getElementById('sim-btn');
       btn.textContent = simMode ? 'Sim: ON' : 'Sim: OFF';
       btn.className = simMode ? 'sim-active' : 'secondary';
-       if (!simMode) enableCompass();
+      if (!simMode) enableCompass();
+
+      refreshGpsBanner();
       setStatus(simMode ? 'Sim Mode ON - Tap map to move player' : 'Live GPS Mode ON');
+      userPanned = false;
+      lastCameraPos = null;
+      if (!simMode && lastFix) applyFix(lastFix);
+
+      const hole = courseData.holes[currentHole];                  // NEW from here down
+      if (simMode && hole) {
+        const sameHole = simSpot && simSpot.hole === currentHole;
+        playerPos = sameHole ? [...simSpot.pos] : [...hole.tee];
+        playerMarker.setLngLat(playerPos);
+        updateArrowHeading(turf.bearing(turf.point(playerPos), turf.point(hole.pin)));
+        updateHUD();
+        applyCameraView(playerPos, hole.pin);
+      }
     }
 
     map.on('click', (e) => {
@@ -838,25 +920,24 @@
       }
     });
 
-    map.on('load', async () => {
+     map.on('load', async () => {
       await loadCourseData();
       if ('geolocation' in navigator) {
         navigator.geolocation.watchPosition(pos => {
+          lastFix = pos; // save even while Sim is on
+          gpsError = null;
           if (simMode) return;
-          playerPos = [pos.coords.longitude, pos.coords.latitude];
-          playerMarker.setLngLat(playerPos);
-          updateHUD();
-
-          const hole = courseData.holes[currentHole];
-          if (hole && viewMode === 'focused') {
-            applyCameraView(playerPos, hole.pin);
-          }
-
-          if (typeof pos.coords.heading === 'number' && !isNaN(pos.coords.heading)) {
-            updateArrowHeading(pos.coords.heading);
-          }
-
-        }, err => console.warn('GPS unavailable:', err), { enableHighAccuracy: true, maximumAge: 1000 });
+          applyFix(pos);
+          refreshGpsBanner();
+        }, err => {
+          console.warn('GPS unavailable:', err);
+          gpsError = err.code === 1
+            ? 'Location permission denied - check browser settings'
+            : 'GPS signal unavailable';
+          refreshGpsBanner();
+        }, { enableHighAccuracy: true, maximumAge: 1000 });
+      } else {
+        gpsError = 'This browser does not support GPS';
       }
     });
   </script>
