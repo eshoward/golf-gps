@@ -66,9 +66,15 @@
       box-shadow: 0 1px 4px rgba(0,0,0,0.7); white-space: nowrap; pointer-events: none;
     }
     .hazard-pill.water { background: rgba(56, 189, 248, 0.95); }
-    .player-dot {
-      width: 16px; height: 16px; background: #3b82f6; border: 3px solid #fff;
-      border-radius: 50%; box-shadow: 0 0 12px rgba(59,130,246,1);
+    .player-arrow {
+      width: 28px; height: 28px;
+      display: flex; align-items: center; justify-content: center;
+      filter: drop-shadow(0 0 6px rgba(59, 130, 246, 0.95));
+      pointer-events: none;
+    }
+    .player-arrow svg {
+      width: 100%; height: 100%;
+      transition: transform 0.12s linear;
     }
     .pin-dot {
       width: 12px; height: 12px; background: #ef4444; border: 2px solid #fff;
@@ -207,9 +213,54 @@
       zoom: 16
     });
 
+    const playerArrowEl = document.createElement('div');
+    playerArrowEl.className = 'player-arrow';
+    playerArrowEl.innerHTML = `
+      <svg id="player-arrow-svg" viewBox="0 0 32 32" fill="none">
+        <path d="M16 3L26 27L16 21.5L6 27L16 3Z" fill="#3b82f6" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round"/>
+      </svg>
+    `;
+
     const playerMarker = new maplibregl.Marker({
-      element: Object.assign(document.createElement('div'), { className: 'player-dot' })
+      element: playerArrowEl,
+      rotationAlignment: 'map'
     }).setLngLat(playerPos).addTo(map);
+
+    let userHeading = 0;
+
+    function updateArrowHeading(deg) {
+      if (deg === null || deg === undefined || isNaN(deg)) return;
+      userHeading = deg;
+      const svg = document.getElementById('player-arrow-svg');
+      if (svg) svg.style.transform = `rotate(${userHeading}deg)`;
+    }
+
+    function handleDeviceOrientation(e) {
+      if (simMode) return;
+      let heading = null;
+      if (typeof e.webkitCompassHeading === 'number') {
+        heading = e.webkitCompassHeading; // iOS Safari true north compass
+      } else if (e.alpha !== null) {
+        heading = (360 - e.alpha) % 360; // Android / standard fallback
+      }
+      if (heading !== null) updateArrowHeading(heading);
+    }
+
+    async function enableCompass() {
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          if (perm === 'granted') {
+            window.addEventListener('deviceorientation', handleDeviceOrientation, true);
+          }
+        } catch (err) {
+          console.warn('Compass permission denied:', err);
+        }
+      } else {
+        window.addEventListener('deviceorientationabsolute', handleDeviceOrientation, true);
+        window.addEventListener('deviceorientation', handleDeviceOrientation, true);
+      }
+    }
 
     const pinMarker = new maplibregl.Marker({
       element: Object.assign(document.createElement('div'), { className: 'pin-dot' })
@@ -414,6 +465,7 @@
       if (simMode) {
         playerPos = [...hole.tee];
         playerMarker.setLngLat(playerPos);
+        updateArrowHeading(turf.bearing(turf.point(playerPos), turf.point(hole.pin)));
       }
 
       updateCourseLayers();
@@ -646,6 +698,7 @@
       const btn = document.getElementById('sim-btn');
       btn.textContent = simMode ? 'Sim: ON' : 'Sim: OFF';
       btn.className = simMode ? 'sim-active' : 'secondary';
+       if (!simMode) enableCompass();
       setStatus(simMode ? 'Sim Mode ON - Tap map to move player' : 'Live GPS Mode ON');
     }
 
@@ -658,6 +711,10 @@
       const hole = courseData.holes[currentHole];
       if (hole && viewMode === 'focused') {
         applyCameraView(playerPos, hole.pin);
+      }
+
+      if (hole) {
+        updateArrowHeading(turf.bearing(turf.point(playerPos), turf.point(hole.pin)));
       }
     });
 
@@ -722,6 +779,11 @@
           if (hole && viewMode === 'focused') {
             applyCameraView(playerPos, hole.pin);
           }
+
+          if (typeof pos.coords.heading === 'number' && !isNaN(pos.coords.heading)) {
+            updateArrowHeading(pos.coords.heading);
+          }
+
         }, err => console.warn('GPS unavailable:', err), { enableHighAccuracy: true, maximumAge: 1000 });
       }
     });
