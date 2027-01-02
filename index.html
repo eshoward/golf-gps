@@ -174,6 +174,7 @@
     }
 
     const JACKSON_CENTER = [-122.3170, 47.7285];
+    const TERRAIN_SCALE = 0.001;
     let currentHole = 1;
     let simMode = true;
     let viewMode = 'focused'; // 'focused' | 'course'
@@ -216,7 +217,7 @@
           }
         },
         layers: [{ id: 'satellite', type: 'raster', source: 'satellite' }],
-        terrain: {source: 'terrainSource', exaggeration: 1.2}
+        terrain: {source: 'terrainSource', exaggeration: TERRAIN_SCALE}
       },
       center: JACKSON_CENTER,
       zoom: 16
@@ -483,9 +484,7 @@
       map.getSource('water').setData(turf.featureCollection(activeWater));
     }
 
-        let frameId = 0;   // lets a newer camera move cancel older corrections
-
-    function applyCameraView(originCoord, targetCoord) {
+        function applyCameraView(originCoord, targetCoord) {
       lastCameraPos = [...originCoord];
       userPanned = false;
 
@@ -497,7 +496,7 @@
         right: 60
       };
 
-      // Fit you, the pin and the fairway still ahead of you
+      // Fit user, the pin, the green and the fairway still ahead of user
       const hole = courseData.holes[currentHole];
       const toPin = p => turf.distance(turf.point(p), turf.point(targetCoord));
       const ahead = ((hole && hole.lineCoords) || []).filter(p => toPin(p) < toPin(originCoord));
@@ -511,42 +510,7 @@
       const cam = map.cameraForBounds(bounds, { padding: pad, bearing, maxZoom: 19 });
       if (!cam) return;
 
-      frameHole(points, pad, bearing, cam.center, cam.zoom, 2);
-    }
-
-    // Move the camera, then check where the points really landed and correct it
-    function frameHole(points, pad, bearing, center, zoom, checksLeft) {
-      const id = ++frameId;
-      const { clientWidth: w, clientHeight: h } = map.getContainer();
-      // Shift from the middle of the screen to the middle of the clear area
-      const offset = [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2];
-      const firstMove = checksLeft === 2;
-
-      map.easeTo({
-        center, zoom, bearing, pitch: focusedPitch,
-        offset: firstMove ? [0, 0] : offset,
-        duration: firstMove ? 600 : 250
-      });
-
-      map.once('idle', () => {   // map and terrain have finished loading
-        if (id !== frameId || userPanned || checksLeft === 0) return;
-
-        const screen = points.map(p => map.project(p));
-        const xs = screen.map(p => p.x), ys = screen.map(p => p.y);
-        const minX = Math.min(...xs), maxX = Math.max(...xs);
-        const minY = Math.min(...ys), maxY = Math.max(...ys);
-
-        const scale = Math.min(
-          (w - pad.left - pad.right) / Math.max(maxX - minX, 1),
-          (h - pad.top - pad.bottom) / Math.max(maxY - minY, 1)
-        );
-        const middle = [(minX + maxX) / 2, (minY + maxY) / 2];
-        const offCenter = Math.hypot(middle[0] - (w / 2 + offset[0]), middle[1] - (h / 2 + offset[1]));
-        if (offCenter < 8 && scale > 0.97 && scale < 1.08) return;   // already good
-
-        const newZoom = Math.min(19, map.getZoom() + Math.log2(scale));
-        frameHole(points, pad, bearing, map.unproject(middle), newZoom, checksLeft - 1);
-      });
+      map.easeTo({ center: cam.center, zoom: cam.zoom, bearing, pitch: focusedPitch, duration: 600 });
     }
 
     function followPlayer() {
@@ -651,7 +615,7 @@
       const elevEl = document.getElementById('elev-diff');
 
       if (playerElev !== null && pinElev !== null) {
-        const diffFeet = Math.round((pinElev - playerElev) / 1.2 * 3.28084);
+        const diffFeet = Math.round((pinElev - playerElev) / TERRAIN_SCALE * 3.28084);
         const playsLikeYards = Math.round(distYards + (diffFeet / 3)); // 1 yard per 3 feet of elevation change
         const sign = diffFeet > 0 ? '+' : '';
         playsEl.textContent = `${playsLikeYards}y`;
@@ -671,7 +635,7 @@
       const elev2 = map.queryTerrainElevation(toCoord);
       if (elev1 === null || elev2 === null) return Math.round(rawYards);
 
-      const diffFeet = (elev2 - elev1) / 1.2 * 3.28084;   // 1.2 removes the terrain exaggeration
+      const diffFeet = (elev2 - elev1) / TERRAIN_SCALE * 3.28084;   // 1.2 removes the terrain exaggeration
       return Math.round(rawYards + diffFeet / 3);
     }
 
@@ -849,7 +813,7 @@
       const elev2 = map.queryTerrainElevation(toCoord);
 
       if (elev1 !== null && elev2 !== null) {
-        const diffFeet = Math.round((elev2 - elev1) / 1.2 * 3.28084);
+        const diffFeet = Math.round((elev2 - elev1) / TERRAIN_SCALE * 3.28084);
         const playsYards = Math.round(rawYards + (diffFeet / 3));
         const sign = diffFeet > 0 ? '+' : '';
         return { rawYards, playsText: `${playsYards}y\n(${sign}${diffFeet}ft)` };
